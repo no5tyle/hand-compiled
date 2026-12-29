@@ -123,6 +123,8 @@ pub struct GamePortRecipe {
     pub description: String,
     pub repo_url: String,
     #[serde(default)]
+    pub cover_art: Option<String>,
+    #[serde(default)]
     pub requires_mmap_min_addr_zero: bool,
     #[serde(default)]
     pub tags: Vec<String>,

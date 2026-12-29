@@ -173,7 +173,7 @@ fn write_port_manifest(
         description: recipe.description.clone(),
         author: recipe.author.clone(),
         repo_url: Some(recipe.repo_url.clone()),
-        cover_art: None,
+        cover_art: recipe.cover_art.clone(),
         hero_art: None,
         logo_art: None,
         icon: None,

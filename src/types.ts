@@ -199,6 +199,7 @@ export interface GamePortRecipe {
   author?: string | null;
   description: string;
   repo_url: string;
+  cover_art?: string | null;
   requires_mmap_min_addr_zero: boolean;
   tags: string[];
   asset_prompt?: PortAssetPrompt | null;

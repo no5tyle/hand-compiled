@@ -184,19 +184,37 @@ export const PortsView: React.FC<PortsViewProps> = ({
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                        isInstalled
-                          ? "bg-emerald-600 dark:bg-emerald-500"
-                          : "bg-neutral-300 dark:bg-neutral-600"
-                      }`}
-                    />
-                    <span className="truncate text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                      {port.name}
-                    </span>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {port.cover_art && (
+                      <img
+                        src={port.cover_art}
+                        alt={port.name}
+                        loading="lazy"
+                        className="h-10 w-8 shrink-0 rounded border border-neutral-200 bg-neutral-100 object-cover dark:border-neutral-700 dark:bg-neutral-800"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                            isInstalled
+                              ? "bg-emerald-600 dark:bg-emerald-500"
+                              : "bg-neutral-300 dark:bg-neutral-600"
+                          }`}
+                        />
+                        <span className="truncate text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                          {port.name}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-neutral-500 dark:text-neutral-400">
+                        {port.game_title}
+                      </p>
+                    </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span className="rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                      {port.platform}
+                    </span>
                     {portScore && (
                       <span
                         className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
@@ -206,14 +224,8 @@ export const PortsView: React.FC<PortsViewProps> = ({
                         {portScore.tier}
                       </span>
                     )}
-                    <span className="rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
-                      {port.platform}
-                    </span>
                   </div>
                 </div>
-                <p className="mt-1 truncate text-xs text-neutral-500 dark:text-neutral-400">
-                  {port.game_title}
-                </p>
               </button>
             );
           })}
@@ -223,32 +235,41 @@ export const PortsView: React.FC<PortsViewProps> = ({
         <div className="bp-scroll flex flex-col overflow-y-auto rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-[#16181d] lg:col-span-8">
           {activePort ? (
             <div className="flex flex-1 flex-col gap-5">
-              <div className="border-b border-neutral-200 pb-4 dark:border-neutral-800">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-xl font-semibold text-neutral-900 dark:text-neutral-50">
-                      {activePort.name}
-                    </h2>
-                    <span className="rounded bg-neutral-100 px-2 py-0.5 text-xs font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
-                      {activePort.platform}
-                    </span>
-                    <span className="rounded bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
-                      {STRATEGY_LABEL[activePort.install.strategy]}
-                    </span>
+              <div className="flex items-start gap-4 border-b border-neutral-200 pb-4 dark:border-neutral-800">
+                {activePort.cover_art && (
+                  <img
+                    src={activePort.cover_art}
+                    alt={activePort.name}
+                    className="h-28 w-20 shrink-0 rounded-lg border border-neutral-200 bg-neutral-100 object-cover dark:border-neutral-700 dark:bg-neutral-800"
+                  />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-xl font-semibold text-neutral-900 dark:text-neutral-50">
+                        {activePort.name}
+                      </h2>
+                      <span className="rounded bg-neutral-100 px-2 py-0.5 text-xs font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+                        {activePort.platform}
+                      </span>
+                      <span className="rounded bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
+                        {STRATEGY_LABEL[activePort.install.strategy]}
+                      </span>
+                    </div>
+                    {activePort.author && (
+                      <span className="text-xs text-neutral-500 dark:text-neutral-400">
+                        by {activePort.author}
+                      </span>
+                    )}
                   </div>
-                  {activePort.author && (
-                    <span className="text-xs text-neutral-500 dark:text-neutral-400">
-                      by {activePort.author}
-                    </span>
-                  )}
-                </div>
 
-                <p className="mt-1 text-xs font-medium text-neutral-500 dark:text-neutral-400">
-                  {activePort.game_title}
-                </p>
-                <p className="mt-2 text-sm leading-relaxed text-neutral-600 dark:text-neutral-400">
-                  {activePort.description}
-                </p>
+                  <p className="mt-1 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                    {activePort.game_title}
+                  </p>
+                  <p className="mt-2 text-sm leading-relaxed text-neutral-600 dark:text-neutral-400">
+                    {activePort.description}
+                  </p>
+                </div>
               </div>
 
               {/* Community Performance Score Card */}
