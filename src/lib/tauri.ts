@@ -5,11 +5,14 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type {
   ArtworkFetchResult,
   CatalogSyncResult,
+  DependencyDefinition,
+  DependencyPreflightReport,
   GamePortRecipe,
   JobFinishedEvent,
   JobLogEvent,
   JobStartedEvent,
   LauncherConfig,
+  LogDependencyHint,
   MmapApplyResult,
   MmapStatus,
   RecompManifest,
@@ -776,6 +779,43 @@ export const api = {
       };
     }
     return invoke<ScoresCatalog>("get_port_scores");
+  },
+
+  async getDependencyRegistry(): Promise<Record<string, DependencyDefinition>> {
+    if (!isTauriRuntime()) {
+      return {};
+    }
+    return invoke<Record<string, DependencyDefinition>>("get_dependency_registry");
+  },
+
+  async checkEntryDependencies(
+    targetKind: "port" | "recompiler",
+    entryId: string
+  ): Promise<DependencyPreflightReport> {
+    if (!isTauriRuntime()) {
+      return {
+        distro_family: "fedora",
+        distro_pretty: "Bazzite 41 (Preview)",
+        via_distrobox: targetKind === "recompiler",
+        container: targetKind === "recompiler" ? mockConfig.distrobox_container : null,
+        all_satisfied: true,
+        missing_packages: [],
+        missing_tools: [],
+        install_command: null,
+        items: [],
+      };
+    }
+    return invoke<DependencyPreflightReport>("check_entry_dependencies", {
+      targetKind,
+      entryId,
+    });
+  },
+
+  async diagnoseBuildLogs(lines: string[]): Promise<LogDependencyHint[]> {
+    if (!isTauriRuntime()) {
+      return [];
+    }
+    return invoke<LogDependencyHint[]>("diagnose_build_logs", { lines });
   },
 
   async installPortRecipe(

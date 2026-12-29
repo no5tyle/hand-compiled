@@ -4,6 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::config::default_data_dir;
+use crate::deps::{DependencyDefinition, EntryDependencies};
 use crate::manifest::{
     load_library, save_library, upsert_manifest_in_vec, RecompManifest, RecompMode,
 };
@@ -129,6 +130,8 @@ pub struct GamePortRecipe {
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
+    pub dependencies: EntryDependencies,
+    #[serde(default)]
     pub asset_prompt: Option<PortAssetPrompt>,
     pub install: PortInstallSpec,
 }
@@ -143,6 +146,8 @@ pub struct RemoteCatalog {
     #[serde(default)]
     pub repository: Option<String>,
     #[serde(default)]
+    pub dependencies: HashMap<String, DependencyDefinition>,
+    #[serde(default)]
     pub recompilers: Vec<RecompManifest>,
     #[serde(default)]
     pub ports: Vec<GamePortRecipe>,
@@ -156,6 +161,8 @@ pub struct CatalogSyncResult {
     pub updated_library: Vec<RecompManifest>,
     pub updated_ports: Vec<GamePortRecipe>,
     pub updated_scores: ScoresCatalog,
+    #[serde(default)]
+    pub updated_dependencies: HashMap<String, DependencyDefinition>,
 }
 
 pub fn catalog_cache_path() -> PathBuf {
@@ -196,8 +203,9 @@ fn derive_scores_url(catalog_url: &str) -> Option<String> {
 
 fn parse_fallback_catalog() -> RemoteCatalog {
     serde_json::from_str::<RemoteCatalog>(FALLBACK_CATALOG_JSON).unwrap_or(RemoteCatalog {
-        catalog_version: 2,
+        catalog_version: 3,
         repository: None,
+        dependencies: HashMap::new(),
         recompilers: Vec::new(),
         ports: Vec::new(),
     })
@@ -221,6 +229,19 @@ pub fn bundled_fallback_recompilers() -> Vec<RecompManifest> {
 
 pub fn bundled_fallback_ports() -> Vec<GamePortRecipe> {
     parse_fallback_catalog().ports
+}
+
+pub fn bundled_fallback_dependencies() -> HashMap<String, DependencyDefinition> {
+    parse_fallback_catalog().dependencies
+}
+
+pub fn load_cached_or_fallback_dependencies() -> HashMap<String, DependencyDefinition> {
+    let cat = load_cached_or_fallback_catalog();
+    if cat.dependencies.is_empty() {
+        bundled_fallback_dependencies()
+    } else {
+        cat.dependencies
+    }
 }
 
 pub fn load_cached_or_fallback_recompilers() -> Vec<RecompManifest> {
@@ -340,6 +361,12 @@ pub async fn sync_remote_catalog(
         load_cached_or_fallback_scores()
     };
 
+    let updated_dependencies = if parsed.dependencies.is_empty() {
+        bundled_fallback_dependencies()
+    } else {
+        parsed.dependencies
+    };
+
     Ok(CatalogSyncResult {
         source_url: url.to_string(),
         recompiler_count,
@@ -347,6 +374,7 @@ pub async fn sync_remote_catalog(
         updated_library: library,
         updated_ports,
         updated_scores,
+        updated_dependencies,
     })
 }
 
@@ -416,6 +444,7 @@ mod tests {
             mode: RecompMode::Standalone,
             requires_mmap_min_addr_zero: false,
             tags: vec![],
+            dependencies: EntryDependencies::default(),
             standalone: Some(StandaloneConfig {
                 binary_path: "/games/mygame".to_string(),
                 working_dir: None,

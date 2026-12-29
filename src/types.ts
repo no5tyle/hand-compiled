@@ -53,6 +53,67 @@ export interface CliRecompilerConfig {
   install?: ToolInstallSpec | null;
 }
 
+export interface DistroPackages {
+  fedora: string[];
+  arch: string[];
+  debian: string[];
+}
+
+export interface SystemDataRequirement {
+  id: string;
+  source: string;
+  title_id?: string | null;
+  output_file?: string | null;
+  extractor?: string | null;
+  required: boolean;
+}
+
+export interface EntryDependencies {
+  build: string[];
+  runtime: string[];
+  tools: string[];
+  min_container_base?: Record<string, string>;
+  system_data?: SystemDataRequirement[];
+}
+
+export interface DependencyDefinition {
+  label: string;
+  kind: "system_package" | "source_tool";
+  packages?: DistroPackages | null;
+  min_container_base?: Record<string, string>;
+  diagnostic_patterns?: string[];
+}
+
+export interface DependencyPreflightItem {
+  id: string;
+  spec: string;
+  label: string;
+  kind: "system_package" | "source_tool";
+  scope: "build" | "runtime" | "tool" | string;
+  satisfied: boolean;
+  detail: string;
+  packages_for_distro: string[];
+}
+
+export interface DependencyPreflightReport {
+  distro_family: "fedora" | "arch" | "debian" | "unknown";
+  distro_pretty: string;
+  via_distrobox: boolean;
+  container?: string | null;
+  all_satisfied: boolean;
+  missing_packages: string[];
+  missing_tools: string[];
+  install_command?: string | null;
+  items: DependencyPreflightItem[];
+}
+
+export interface LogDependencyHint {
+  dep_id: string;
+  label: string;
+  matched_pattern: string;
+  packages_hint?: DistroPackages | null;
+}
+
 export interface RecompManifest {
   schema_version: number;
   id: string;
@@ -70,6 +131,7 @@ export interface RecompManifest {
   mode: RecompMode;
   requires_mmap_min_addr_zero: boolean;
   tags: string[];
+  dependencies?: EntryDependencies;
   standalone?: StandaloneConfig | null;
   recompiler?: CliRecompilerConfig | null;
   manifest_path?: string | null;
@@ -202,6 +264,7 @@ export interface GamePortRecipe {
   cover_art?: string | null;
   requires_mmap_min_addr_zero: boolean;
   tags: string[];
+  dependencies?: EntryDependencies;
   asset_prompt?: PortAssetPrompt | null;
   install: PortInstallSpec;
 }
@@ -251,6 +314,7 @@ export interface CatalogSyncResult {
   updated_library: RecompManifest[];
   updated_ports: GamePortRecipe[];
   updated_scores: ScoresCatalog;
+  updated_dependencies?: Record<string, DependencyDefinition>;
 }
 
 export interface JobStartedEvent {

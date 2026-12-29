@@ -16,6 +16,7 @@ import type {
   SystemEnvironment,
   ToolInstallStatus,
 } from "../types";
+import { DependencyPanel } from "./DependencyPanel";
 
 interface RecompilersViewProps {
   recompilers: RecompManifest[];
@@ -380,6 +381,12 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
                   {activeTool.description}
                 </p>
               </div>
+
+              <DependencyPanel
+                targetKind="recompiler"
+                entryId={activeTool.id}
+                dependencies={activeTool.dependencies}
+              />
 
               {/* Essential Inputs Only */}
               <div className="space-y-4">

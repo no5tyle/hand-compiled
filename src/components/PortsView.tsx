@@ -14,6 +14,7 @@ import type {
   ScoresCatalog,
   SystemEnvironment,
 } from "../types";
+import { DependencyPanel } from "./DependencyPanel";
 
 interface PortsViewProps {
   ports: GamePortRecipe[];
@@ -383,6 +384,13 @@ export const PortsView: React.FC<PortsViewProps> = ({
                     </button>
                   </div>
                 )}
+
+              {/* Declared Dependencies & Preflight */}
+              <DependencyPanel
+                targetKind="port"
+                entryId={activePort.id}
+                dependencies={activePort.dependencies}
+              />
 
               {/* User ROM / Game Dump Picker */}
               {activePort.asset_prompt && (

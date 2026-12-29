@@ -5,6 +5,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::config::default_data_dir;
+use crate::deps::EntryDependencies;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -138,6 +139,8 @@ pub struct RecompManifest {
     pub requires_mmap_min_addr_zero: bool,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub dependencies: EntryDependencies,
     #[serde(default)]
     pub standalone: Option<StandaloneConfig>,
     #[serde(default)]
@@ -363,6 +366,7 @@ pub fn write_generated_manifest(
         mode: RecompMode::Standalone,
         requires_mmap_min_addr_zero: source_recompiler.requires_mmap_min_addr_zero,
         tags: vec![source_recompiler.platform.clone(), "Recomp".to_string()],
+        dependencies: EntryDependencies::default(),
         standalone: Some(StandaloneConfig {
             binary_path: rel_binary,
             working_dir: Some(".".to_string()),
@@ -413,6 +417,7 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
             mode: RecompMode::Standalone,
             requires_mmap_min_addr_zero: false,
             tags: vec!["N64".to_string(), "Standalone".to_string()],
+            dependencies: EntryDependencies::default(),
             standalone: Some(StandaloneConfig {
                 binary_path: "~/.local/share/hand-compiled/recomps/Zelda64Recomp/Zelda64Recompiled".to_string(),
                 working_dir: Some("~/.local/share/hand-compiled/recomps/Zelda64Recomp".to_string()),
@@ -441,6 +446,7 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
             mode: RecompMode::Standalone,
             requires_mmap_min_addr_zero: true,
             tags: vec!["Xbox 360".to_string(), "Standalone".to_string()],
+            dependencies: EntryDependencies::default(),
             standalone: Some(StandaloneConfig {
                 binary_path: "~/.local/share/hand-compiled/recomps/UnleashedRecomp/UnleashedRecomp".to_string(),
                 working_dir: Some("~/.local/share/hand-compiled/recomps/UnleashedRecomp".to_string()),
@@ -469,6 +475,7 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
             mode: RecompMode::Standalone,
             requires_mmap_min_addr_zero: false,
             tags: vec!["N64".to_string(), "Standalone".to_string()],
+            dependencies: EntryDependencies::default(),
             standalone: Some(StandaloneConfig {
                 binary_path: "~/.local/share/hand-compiled/recomps/Starship/Starship.appimage".to_string(),
                 working_dir: Some("~/.local/share/hand-compiled/recomps/Starship".to_string()),

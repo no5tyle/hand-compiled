@@ -10,8 +10,11 @@ use tauri::{AppHandle, Emitter};
 use tokio::process::Command;
 use uuid::Uuid;
 
-use crate::catalog::{GamePortRecipe, PortInstallStrategy};
+use crate::catalog::{
+    load_cached_or_fallback_dependencies, GamePortRecipe, PortInstallStrategy,
+};
 use crate::config::{default_data_dir, LauncherConfig};
+use crate::deps::build_auto_install_prelude;
 use crate::distro::SystemEnvironment;
 use crate::installer::extract_github_slug;
 use crate::manifest::{
@@ -180,6 +183,7 @@ fn write_port_manifest(
         mode: RecompMode::Standalone,
         requires_mmap_min_addr_zero: recipe.requires_mmap_min_addr_zero,
         tags: recipe.tags.clone(),
+        dependencies: recipe.dependencies.clone(),
         standalone: Some(StandaloneConfig {
             binary_path: rel_or_abs_bin,
             working_dir: Some(".".to_string()),
@@ -563,8 +567,13 @@ async fn run_port_install_pipeline(
             fs::create_dir_all(&build_dir)
                 .map_err(|e| format!("Failed to create build dir: {e}"))?;
 
-            let mut script_lines = vec![
-                "set -e".to_string(),
+            let mut script_lines = vec!["set -e".to_string()];
+            let dep_registry = load_cached_or_fallback_dependencies();
+            let dep_prelude = build_auto_install_prelude(&recipe.dependencies, &dep_registry);
+            if !dep_prelude.is_empty() {
+                script_lines.push(dep_prelude);
+            }
+            script_lines.extend(vec![
                 format!(
                     "if [ -d '{}'/'.git' ]; then git -C '{}' pull --ff-only; else git clone --depth 1 --recurse-submodules '{}' '{}'; fi",
                     build_dir.display(),
@@ -573,7 +582,7 @@ async fn run_port_install_pipeline(
                     build_dir.display()
                 ),
                 format!("cd '{}'", build_dir.display()),
-            ];
+            ]);
 
             let asset_val = user_asset_path
                 .map(|p| shellexpand::tilde(p).into_owned())

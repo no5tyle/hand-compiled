@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 
+use crate::catalog::load_cached_or_fallback_dependencies;
 use crate::config::{default_data_dir, LauncherConfig};
+use crate::deps::build_auto_install_prelude;
 use crate::distro::SystemEnvironment;
 use crate::manifest::{RecompManifest, RecompMode, ToolInstallMethod};
 use crate::runner::{
@@ -118,14 +120,21 @@ pub fn build_install_shell_script(manifest: &RecompManifest) -> Result<(String, 
         .ok_or_else(|| format!("Missing repo_url for '{}'", manifest.name))?;
     let repo_q = shell_single_quote(repo_url);
 
-    let mut steps = vec![
-        "set -e".to_string(),
+    let mut steps = vec!["set -e".to_string()];
+
+    let dep_registry = load_cached_or_fallback_dependencies();
+    let dep_prelude = build_auto_install_prelude(&manifest.dependencies, &dep_registry);
+    if !dep_prelude.is_empty() {
+        steps.push(dep_prelude);
+    }
+
+    steps.extend(vec![
         format!("mkdir -p $(dirname {dir_str})"),
         format!(
             "if [ -d {dir_str}/.git ]; then echo '==> Updating existing repository...'; git -C {dir_str} pull --ff-only; else echo '==> Cloning {repo_url}...'; git clone --depth 1 --recurse-submodules {repo_q} {dir_str}; fi"
         ),
         format!("cd {dir_str}"),
-    ];
+    ]);
 
     match spec.method {
         ToolInstallMethod::GitPython => {

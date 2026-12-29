@@ -1,6 +1,8 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   CheckCircle2,
+  ExternalLink,
   Loader2,
   OctagonX,
   PlusSquare,
@@ -8,10 +10,12 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
+import { api } from "../lib/tauri";
 import type {
   JobFinishedEvent,
   JobLogEvent,
   JobStartedEvent,
+  LogDependencyHint,
 } from "../types";
 
 interface ConsoleViewProps {
@@ -36,10 +40,31 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
   onOpenInLibrary,
 }) => {
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const [depHints, setDepHints] = useState<LogDependencyHint[]>([]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs.length]);
+
+  useEffect(() => {
+    if (isRunning || !lastFinished || lastFinished.success || lastFinished.cancelled) {
+      setDepHints([]);
+      return;
+    }
+    let active = true;
+    const lines = logs.map((l) => l.line);
+    api
+      .diagnoseBuildLogs(lines)
+      .then((hints) => {
+        if (active) setDepHints(hints);
+      })
+      .catch(() => {
+        if (active) setDepHints([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isRunning, lastFinished, logs]);
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-hidden">
@@ -175,6 +200,44 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
                   : `Exited with code ${lastFinished.exit_code ?? "error"} after ${(
                       lastFinished.duration_ms / 1000
                     ).toFixed(2)}s.`}
+              </div>
+            )}
+
+            {!isRunning && depHints.length > 0 && (
+              <div className="mt-2.5 rounded-lg border border-amber-300 bg-amber-50 p-3 font-sans text-xs text-amber-950 dark:border-amber-900/70 dark:bg-amber-950/35 dark:text-amber-200">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                    Possible missing or undeclared{" "}
+                    {depHints.length === 1 ? "dependency" : "dependencies"}
+                  </span>
+                  <a
+                    href={`https://github.com/no5tyle/hand-compiled-catalog/issues/new?title=${encodeURIComponent(
+                      `[Missing Dependency] ${currentJob?.manifest_id || "catalog"}: ${depHints
+                        .map((h) => h.dep_id)
+                        .join(", ")}`
+                    )}&body=${encodeURIComponent(
+                      `Detected missing dependency pattern(s) during build:\n\n${depHints
+                        .map((h) => `- \`${h.dep_id}\` (${h.label}) — matched \`${h.matched_pattern}\``)
+                        .join("\n")}`
+                    )}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 font-medium underline underline-offset-2"
+                  >
+                    Report to Catalog
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+                <ul className="mt-2 space-y-1">
+                  {depHints.map((hint) => (
+                    <li key={hint.dep_id} className="text-[11px]">
+                      <span className="font-semibold">{hint.label}</span>{" "}
+                      <code className="font-mono">({hint.dep_id})</code> — matched{" "}
+                      <code className="font-mono">{hint.matched_pattern}</code>
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
             <div ref={bottomRef} />

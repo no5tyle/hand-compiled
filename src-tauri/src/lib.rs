@@ -1,5 +1,6 @@
 pub mod catalog;
 pub mod config;
+pub mod deps;
 pub mod distro;
 pub mod installer;
 pub mod manifest;
@@ -16,10 +17,15 @@ use tauri::{AppHandle, State};
 use tokio::sync::Mutex;
 
 use crate::catalog::{
-    load_cached_or_fallback_ports, load_cached_or_fallback_scores, sync_remote_catalog,
-    CatalogSyncResult, GamePortRecipe, ScoresCatalog,
+    load_cached_or_fallback_dependencies, load_cached_or_fallback_ports,
+    load_cached_or_fallback_scores, sync_remote_catalog, CatalogSyncResult, GamePortRecipe,
+    ScoresCatalog,
 };
 use crate::config::{load_config, save_config, LauncherConfig};
+use crate::deps::{
+    analyze_logs_for_missing_deps, run_dependency_preflight, DependencyDefinition,
+    DependencyPreflightReport, LogDependencyHint,
+};
 use crate::distro::{detect_environment, SystemEnvironment};
 use crate::installer::{check_all_tools_status, install_or_update_tool, ToolInstallStatus};
 use crate::manifest::{
@@ -85,6 +91,56 @@ async fn get_game_ports() -> Result<Vec<GamePortRecipe>, String> {
 #[tauri::command]
 async fn get_port_scores() -> Result<ScoresCatalog, String> {
     Ok(load_cached_or_fallback_scores())
+}
+
+#[tauri::command]
+async fn get_dependency_registry() -> Result<HashMap<String, DependencyDefinition>, String> {
+    Ok(load_cached_or_fallback_dependencies())
+}
+
+#[tauri::command]
+async fn check_entry_dependencies(
+    state: State<'_, AppState>,
+    target_kind: String,
+    entry_id: String,
+) -> Result<DependencyPreflightReport, String> {
+    let cfg = state.config.lock().await.clone();
+    let env_info = detect_environment(&cfg.distrobox_container);
+    let registry = load_cached_or_fallback_dependencies();
+
+    let (deps, prefer_distrobox) = match target_kind.as_str() {
+        "port" => {
+            let ports = load_cached_or_fallback_ports();
+            let port = ports
+                .into_iter()
+                .find(|p| p.id == entry_id)
+                .ok_or_else(|| format!("Port '{entry_id}' not found"))?;
+            let use_box = !port.dependencies.build.is_empty() || !port.dependencies.tools.is_empty();
+            (port.dependencies, use_box)
+        }
+        "recompiler" => {
+            let library = load_library(&cfg.library_dirs);
+            let tool = library
+                .into_iter()
+                .find(|m| m.id == entry_id)
+                .ok_or_else(|| format!("Recompiler '{entry_id}' not found"))?;
+            let use_box = tool
+                .recompiler
+                .as_ref()
+                .map(|r| r.prefer_distrobox)
+                .unwrap_or(true);
+            (tool.dependencies, use_box)
+        }
+        other => return Err(format!("Unsupported target_kind '{other}'")),
+    };
+
+    run_dependency_preflight(&deps, &registry, prefer_distrobox, &env_info, &cfg).await
+}
+
+#[tauri::command]
+async fn diagnose_build_logs(lines: Vec<String>) -> Result<Vec<LogDependencyHint>, String> {
+    let registry = load_cached_or_fallback_dependencies();
+    Ok(analyze_logs_for_missing_deps(&lines, &registry))
 }
 
 #[tauri::command]
@@ -356,6 +412,9 @@ pub fn run() {
             sync_recompiler_catalog,
             get_game_ports,
             get_port_scores,
+            get_dependency_registry,
+            check_entry_dependencies,
+            diagnose_build_logs,
             install_port_recipe,
             get_tool_statuses,
             install_recompiler_tool,
