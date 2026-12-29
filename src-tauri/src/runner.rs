@@ -110,6 +110,22 @@ pub fn build_execution_plan(
 
     let expanded_wd = working_dir.map(|wd| shellexpand::tilde(wd).into_owned());
 
+    // Resolve relative `./binary` paths against `working_dir` so `posix_spawn` on Linux
+    // and `distrobox enter` always execute the exact binary inside the tool directory.
+    let expanded_program = {
+        let tilde_prog = shellexpand::tilde(program).into_owned();
+        if (tilde_prog.starts_with("./") || tilde_prog.starts_with("../"))
+            && expanded_wd.as_deref().is_some_and(|wd| !wd.is_empty())
+        {
+            std::path::Path::new(expanded_wd.as_deref().unwrap())
+                .join(tilde_prog.trim_start_matches("./"))
+                .to_string_lossy()
+                .to_string()
+        } else {
+            tilde_prog
+        }
+    };
+
     if should_use_distrobox && !cfg.distrobox_container.trim().is_empty() {
         let container = cfg.distrobox_container.trim().to_string();
         let mut db_args = vec![
@@ -117,14 +133,14 @@ pub fn build_execution_plan(
             "--no-tty".to_string(),
             container.clone(),
             "--".to_string(),
-            program.to_string(),
+            expanded_program.clone(),
         ];
         db_args.extend(args.iter().cloned());
 
         let preview = format!(
             "distrobox enter --no-tty {} -- {} {}",
             container,
-            program,
+            expanded_program,
             shell_preview_args(args)
         )
         .trim()
@@ -140,12 +156,12 @@ pub fn build_execution_plan(
             preview,
         }
     } else {
-        let preview = format!("{} {}", program, shell_preview_args(args))
+        let preview = format!("{} {}", expanded_program, shell_preview_args(args))
             .trim()
             .to_string();
 
         ExecutionPlan {
-            program: shellexpand::tilde(program).into_owned(),
+            program: expanded_program,
             args: args.to_vec(),
             working_dir: expanded_wd,
             env,
@@ -581,5 +597,21 @@ mod tests {
         let forced = build_execution_plan("python3", &args, None, HashMap::new(), true, &env, &cfg);
         assert!(forced.via_distrobox);
         assert_eq!(forced.program, "distrobox");
+    }
+
+    #[test]
+    fn resolves_relative_binary_against_working_dir() {
+        let env = mock_env(false);
+        let cfg = LauncherConfig::default();
+        let plan = build_execution_plan(
+            "./N64Recomp",
+            &["game.toml".to_string()],
+            Some("/tools/n64recomp/build"),
+            HashMap::new(),
+            true,
+            &env,
+            &cfg,
+        );
+        assert_eq!(plan.program, "/tools/n64recomp/build/N64Recomp");
     }
 }
