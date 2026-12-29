@@ -1,0 +1,871 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { open } from "@tauri-apps/plugin-dialog";
+import type {
+  JobFinishedEvent,
+  JobLogEvent,
+  JobStartedEvent,
+  LauncherConfig,
+  MmapApplyResult,
+  MmapStatus,
+  RecompManifest,
+  SteamInjectResult,
+  SteamShortcutRequest,
+  SteamUserProfile,
+  SystemEnvironment,
+} from "../types";
+
+export const isTauriRuntime = (): boolean =>
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+let mockConfig: LauncherConfig = {
+  theme: "light",
+  show_advanced_settings: false,
+  distrobox_container: "recomp-dev",
+  force_distrobox: false,
+  library_dirs: ["~/.local/share/hand-compiled/recomps"],
+  default_output_dir: "~/.local/share/hand-compiled/compiled",
+  steam_userdata_dir: null,
+  preferred_steam_user_id: "102938475",
+  big_picture_fullscreen: false,
+};
+
+let mockMmapZero = false;
+
+let mockLibrary: RecompManifest[] = [
+  // --- CLI Recompilers (Top projects for handheld-targeted consoles) ---
+  {
+    schema_version: 1,
+    id: "switch2recomp",
+    name: "Switch2RECOMP",
+    game_title: "Nintendo Switch / Switch 2 Static Recompiler",
+    platform: "Switch",
+    version: "0.4.0",
+    description:
+      "Translates Nintendo Switch AArch64 ExeFS modules and RomFS assets ahead-of-time into native C/C++ Linux binaries.",
+    author: "SwitchRECOMP-Dev",
+    repo_url: "https://github.com/SwitchRECOMP-Dev/Switch2RECOMP",
+    mode: "cli_recompiler",
+    requires_mmap_min_addr_zero: true,
+    tags: ["Switch", "AArch64"],
+    recompiler: {
+      command: "python3",
+      args_template: [
+        "switchrecomp.py",
+        "{exefs_romfs_dir}",
+        "-o",
+        "{output_dir}",
+        "{extra_args}",
+      ],
+      working_dir: "~/recomp-tools/Switch2RECOMP",
+      inputs: [
+        {
+          key: "exefs_romfs_dir",
+          label: "ExeFS / RomFS Directory",
+          kind: "directory",
+          placeholder: "/home/deck/Games/Switch/MyTitle",
+          default_value: "/home/deck/Games/Switch/SampleTitle",
+          required: true,
+          help_text: "Folder containing dumped exefs/ and romfs/ subdirectories.",
+        },
+        {
+          key: "output_dir",
+          label: "Output Directory",
+          kind: "directory",
+          placeholder: "~/.local/share/hand-compiled/compiled/switch-title",
+          default_value: "~/.local/share/hand-compiled/compiled/switch-title",
+          required: true,
+          help_text: "Destination folder for generated source and compiled executable.",
+        },
+        {
+          key: "extra_args",
+          label: "Extra CLI Flags",
+          kind: "text",
+          placeholder: "--jobs 8 --optimize",
+          default_value: "",
+          required: false,
+          help_text: "Optional arguments forwarded to switchrecomp.py.",
+        },
+      ],
+      expected_output_binary: "{output_dir}/game_recomp",
+      env: {},
+      prefer_distrobox: true,
+    },
+  },
+  {
+    schema_version: 1,
+    id: "psprecomp",
+    name: "psprecomp",
+    game_title: "PlayStation Portable (Allegrex MIPS) Recompiler",
+    platform: "PSP",
+    version: "0.2.0",
+    description:
+      "Statically recompiles PSP Allegrex MIPS PRX/ELF binaries into native C++ linked against a host GU/GE and kernel runtime.",
+    author: "sp00nznet",
+    repo_url: "https://github.com/sp00nznet/psprecomp",
+    mode: "cli_recompiler",
+    requires_mmap_min_addr_zero: false,
+    tags: ["PSP", "MIPS"],
+    recompiler: {
+      command: "./psprecomp",
+      args_template: ["{psp_binary}", "-o", "{output_dir}", "{extra_args}"],
+      working_dir: "~/recomp-tools/psprecomp/build",
+      inputs: [
+        {
+          key: "psp_binary",
+          label: "PSP EBOOT.BIN / ISO",
+          kind: "file",
+          placeholder: "/home/deck/Games/PSP/Game/EBOOT.BIN",
+          default_value: "",
+          required: true,
+          help_text: "Decrypted PSP executable (EBOOT.BIN / PRX / ELF) or ISO image.",
+        },
+        {
+          key: "output_dir",
+          label: "Output Directory",
+          kind: "directory",
+          placeholder: "~/.local/share/hand-compiled/compiled/psp-title",
+          default_value: "~/.local/share/hand-compiled/compiled/psp-title",
+          required: true,
+        },
+        {
+          key: "extra_args",
+          label: "Extra CLI Flags",
+          kind: "text",
+          placeholder: "--build-native",
+          default_value: "",
+          required: false,
+        },
+      ],
+      expected_output_binary: "{output_dir}/psp_recomp",
+      env: {},
+      prefer_distrobox: true,
+    },
+  },
+  {
+    schema_version: 1,
+    id: "psxrecomp",
+    name: "psxrecomp",
+    game_title: "PlayStation 1 (MIPS R3000A) Static Recompiler",
+    platform: "PS1",
+    version: "0.3.0",
+    description:
+      "RetroPortingToolKit static recompiler translating PS1 MIPS R3000A executables and disc overlays into native C++ applications.",
+    author: "RetroPortingToolKit",
+    repo_url: "https://github.com/RetroPortingToolKit/psxrecomp",
+    mode: "cli_recompiler",
+    requires_mmap_min_addr_zero: false,
+    tags: ["PS1", "MIPS"],
+    recompiler: {
+      command: "./psxrecomp",
+      args_template: ["{psx_image}", "-o", "{output_dir}", "{extra_args}"],
+      working_dir: "~/recomp-tools/psxrecomp/build",
+      inputs: [
+        {
+          key: "psx_image",
+          label: "PS1 Executable or Disc Image",
+          kind: "file",
+          placeholder: "/home/deck/Games/PS1/SLUS_000.00",
+          default_value: "",
+          required: true,
+          help_text: "PS-EXE binary or CUE/BIN disc dump.",
+        },
+        {
+          key: "output_dir",
+          label: "Output Directory",
+          kind: "directory",
+          placeholder: "~/.local/share/hand-compiled/compiled/ps1-title",
+          default_value: "~/.local/share/hand-compiled/compiled/ps1-title",
+          required: true,
+        },
+        {
+          key: "extra_args",
+          label: "Extra CLI Flags",
+          kind: "text",
+          placeholder: "--overlays",
+          default_value: "",
+          required: false,
+        },
+      ],
+      expected_output_binary: "{output_dir}/psx_recomp",
+      env: {},
+      prefer_distrobox: true,
+    },
+  },
+  {
+    schema_version: 1,
+    id: "ps2recomp",
+    name: "PS2Recomp",
+    game_title: "PlayStation 2 (Emotion Engine) Static Recompiler",
+    platform: "PS2",
+    version: "0.4.0",
+    description:
+      "Parses PlayStation 2 ELF executables, decodes Emotion Engine MIPS R5900 instructions, and emits native C++ source code.",
+    author: "ran-j",
+    repo_url: "https://github.com/ran-j/PS2Recomp",
+    mode: "cli_recompiler",
+    requires_mmap_min_addr_zero: false,
+    tags: ["PS2", "MIPS R5900"],
+    recompiler: {
+      command: "./ps2recomp",
+      args_template: ["{config_toml}", "{extra_args}"],
+      working_dir: "~/recomp-tools/PS2Recomp/build",
+      inputs: [
+        {
+          key: "config_toml",
+          label: "PS2Recomp Config (TOML)",
+          kind: "file",
+          placeholder: "/home/deck/Games/PS2/game_recomp.toml",
+          default_value: "",
+          required: true,
+          help_text: "TOML specifying the PS2 ELF binary, output directory, and patches.",
+        },
+        {
+          key: "extra_args",
+          label: "Extra CLI Flags",
+          kind: "text",
+          placeholder: "--single-file",
+          default_value: "",
+          required: false,
+        },
+      ],
+      expected_output_binary: null,
+      env: {},
+      prefer_distrobox: true,
+    },
+  },
+  {
+    schema_version: 1,
+    id: "ps3recomp",
+    name: "ps3recomp",
+    game_title: "PlayStation 3 (Cell PPU) Static Recompiler",
+    platform: "PS3",
+    version: "0.2.0",
+    description:
+      "PowerPC / Cell Broadband Engine static analysis and recompilation toolkit with native LV2/RSX runtime stubs.",
+    author: "sp00nznet",
+    repo_url: "https://github.com/sp00nznet/ps3recomp",
+    mode: "cli_recompiler",
+    requires_mmap_min_addr_zero: true,
+    tags: ["PS3", "Cell PPU"],
+    recompiler: {
+      command: "./ps3recomp",
+      args_template: ["{eboot_elf}", "-o", "{output_dir}", "{extra_args}"],
+      working_dir: "~/recomp-tools/ps3recomp/build",
+      inputs: [
+        {
+          key: "eboot_elf",
+          label: "Decrypted EBOOT.ELF",
+          kind: "file",
+          placeholder: "/home/deck/Games/PS3/USRDIR/EBOOT.ELF",
+          default_value: "",
+          required: true,
+          help_text: "Decrypted PS3 PPU ELF extracted from EBOOT.BIN.",
+        },
+        {
+          key: "output_dir",
+          label: "Output Directory",
+          kind: "directory",
+          placeholder: "~/.local/share/hand-compiled/compiled/ps3-title",
+          default_value: "~/.local/share/hand-compiled/compiled/ps3-title",
+          required: true,
+        },
+        {
+          key: "extra_args",
+          label: "Extra CLI Flags",
+          kind: "text",
+          placeholder: "--ppu-only",
+          default_value: "",
+          required: false,
+        },
+      ],
+      expected_output_binary: "{output_dir}/ps3_recomp",
+      env: {},
+      prefer_distrobox: true,
+    },
+  },
+  {
+    schema_version: 1,
+    id: "ps4recomp",
+    name: "PS4Recomp",
+    game_title: "PlayStation 4 Ahead-of-Time Recompiler",
+    platform: "PS4",
+    version: "0.1.0",
+    description:
+      "Experimental AOT recompiler translating PlayStation 4 x86-64 ELF modules into native executables with host runtime shims.",
+    author: "wie-project",
+    repo_url: "https://github.com/wie-project/PS4Recomp",
+    mode: "cli_recompiler",
+    requires_mmap_min_addr_zero: true,
+    tags: ["PS4", "Experimental"],
+    recompiler: {
+      command: "./ps4recomp",
+      args_template: ["{eboot_bin}", "-o", "{output_dir}", "{extra_args}"],
+      working_dir: "~/recomp-tools/PS4Recomp/build",
+      inputs: [
+        {
+          key: "eboot_bin",
+          label: "PS4 eboot.bin / ELF",
+          kind: "file",
+          placeholder: "/home/deck/Games/PS4/CUSA00000/eboot.bin",
+          default_value: "",
+          required: true,
+          help_text: "Decrypted PS4 application ELF from a dumped package.",
+        },
+        {
+          key: "output_dir",
+          label: "Output Directory",
+          kind: "directory",
+          placeholder: "~/.local/share/hand-compiled/compiled/ps4-title",
+          default_value: "~/.local/share/hand-compiled/compiled/ps4-title",
+          required: true,
+        },
+        {
+          key: "extra_args",
+          label: "Extra CLI Flags",
+          kind: "text",
+          placeholder: "--target linux",
+          default_value: "",
+          required: false,
+        },
+      ],
+      expected_output_binary: "{output_dir}/ps4_recomp",
+      env: {},
+      prefer_distrobox: true,
+    },
+  },
+  {
+    schema_version: 1,
+    id: "n64recomp",
+    name: "N64Recomp",
+    game_title: "Nintendo 64 (MIPS) Static Recompiler",
+    platform: "N64",
+    version: "1.1.0",
+    description:
+      "Statically recompiles Nintendo 64 MIPS ROMs into portable C code for native widescreen, high-framerate Linux builds.",
+    author: "N64Recomp",
+    repo_url: "https://github.com/N64Recomp/N64Recomp",
+    mode: "cli_recompiler",
+    requires_mmap_min_addr_zero: false,
+    tags: ["N64", "MIPS"],
+    recompiler: {
+      command: "./N64Recomp",
+      args_template: ["{recomp_toml}", "{extra_args}"],
+      working_dir: "~/recomp-tools/N64Recomp/build",
+      inputs: [
+        {
+          key: "recomp_toml",
+          label: "Recompiler Config (TOML)",
+          kind: "file",
+          placeholder: "/home/deck/recomp-tools/N64Recomp/game.toml",
+          default_value: "",
+          required: true,
+          help_text: "TOML specifying the ROM, ELF symbols, and output C directory.",
+        },
+        {
+          key: "extra_args",
+          label: "Extra CLI Flags",
+          kind: "text",
+          placeholder: "",
+          default_value: "",
+          required: false,
+        },
+      ],
+      expected_output_binary: null,
+      env: {},
+      prefer_distrobox: true,
+    },
+  },
+  {
+    schema_version: 1,
+    id: "gekko-recomp",
+    name: "GekkoRecomp",
+    game_title: "GameCube / Wii (PowerPC Gekko) Recompiler",
+    platform: "GameCube",
+    version: "0.2.0",
+    description:
+      "Statically translates GameCube and Wii PowerPC .dol executables into native host code with hardware abstraction runtimes.",
+    author: "Producdevity",
+    repo_url: "https://github.com/Producdevity/gekko-recomp",
+    mode: "cli_recompiler",
+    requires_mmap_min_addr_zero: false,
+    tags: ["GameCube", "Wii", "PowerPC"],
+    recompiler: {
+      command: "./gekko-recomp",
+      args_template: ["{dol_or_iso}", "-o", "{output_dir}", "{extra_args}"],
+      working_dir: "~/recomp-tools/gekko-recomp/build",
+      inputs: [
+        {
+          key: "dol_or_iso",
+          label: "GameCube .DOL or .ISO",
+          kind: "file",
+          placeholder: "/home/deck/Games/GameCube/main.dol",
+          default_value: "",
+          required: true,
+          help_text: "Extracted PowerPC .dol binary or GameCube disc image.",
+        },
+        {
+          key: "output_dir",
+          label: "Output Directory",
+          kind: "directory",
+          placeholder: "~/.local/share/hand-compiled/compiled/gc-title",
+          default_value: "~/.local/share/hand-compiled/compiled/gc-title",
+          required: true,
+        },
+        {
+          key: "extra_args",
+          label: "Extra CLI Flags",
+          kind: "text",
+          placeholder: "",
+          default_value: "",
+          required: false,
+        },
+      ],
+      expected_output_binary: "{output_dir}/gekko_recomp",
+      env: {},
+      prefer_distrobox: true,
+    },
+  },
+  {
+    schema_version: 1,
+    id: "xenon-recomp-cli",
+    name: "XenonRecomp",
+    game_title: "Xbox 360 (Xenon PowerPC) Static Recompiler",
+    platform: "Xbox 360",
+    version: "0.3.0",
+    description:
+      "Statically recompiles Xbox 360 PowerPC XEX executables into C++ source files (pairs with XenosRecomp for shaders).",
+    author: "hedge-dev",
+    repo_url: "https://github.com/hedge-dev/XenonRecomp",
+    mode: "cli_recompiler",
+    requires_mmap_min_addr_zero: true,
+    tags: ["Xbox 360", "PowerPC"],
+    recompiler: {
+      command: "./XenonRecomp",
+      args_template: ["{toml_config}", "{ppc_context_header}", "{extra_args}"],
+      working_dir: "~/recomp-tools/XenonRecomp/build",
+      inputs: [
+        {
+          key: "toml_config",
+          label: "Recompiler TOML Config",
+          kind: "file",
+          placeholder: "/home/deck/Games/Xbox360/game_recomp.toml",
+          default_value: "",
+          required: true,
+          help_text: "TOML describing the XEX path, output folder, and switch tables.",
+        },
+        {
+          key: "ppc_context_header",
+          label: "PPC Context Header",
+          kind: "file",
+          placeholder: "/home/deck/recomp-tools/XenonRecomp/ppc_context.h",
+          default_value: "",
+          required: true,
+        },
+        {
+          key: "extra_args",
+          label: "Extra CLI Flags",
+          kind: "text",
+          placeholder: "",
+          default_value: "",
+          required: false,
+        },
+      ],
+      expected_output_binary: null,
+      env: {},
+      prefer_distrobox: true,
+    },
+  },
+  // --- Example Standalone Pre-Built Recomps ---
+  {
+    schema_version: 1,
+    id: "zelda64-recomp-sample",
+    name: "Zelda 64: Recompiled",
+    game_title: "Majora's Mask",
+    platform: "N64",
+    version: "1.2.1",
+    description:
+      "Standalone pre-built N64 static recompilation with native widescreen, high framerate, RT64 Vulkan renderer, and full controller support.",
+    author: "Zelda64Recomp",
+    mode: "standalone",
+    requires_mmap_min_addr_zero: false,
+    tags: ["N64", "Standalone"],
+    standalone: {
+      binary_path: "~/.local/share/hand-compiled/recomps/Zelda64Recomp/Zelda64Recompiled",
+      working_dir: "~/.local/share/hand-compiled/recomps/Zelda64Recomp",
+      launch_args: [],
+      env: {},
+      build_args: [],
+    },
+  },
+  {
+    schema_version: 1,
+    id: "unleashed-recomp-sample",
+    name: "Unleashed Recompiled",
+    game_title: "Sonic Unleashed",
+    platform: "Xbox 360",
+    version: "1.0.3",
+    description:
+      "Pre-built Xbox 360 static recompilation. Requires vm.mmap_min_addr=0 on Linux to map low console virtual addresses.",
+    author: "hedge-dev",
+    mode: "standalone",
+    requires_mmap_min_addr_zero: true,
+    tags: ["Xbox 360", "Standalone"],
+    standalone: {
+      binary_path: "~/.local/share/hand-compiled/recomps/UnleashedRecomp/UnleashedRecomp",
+      working_dir: "~/.local/share/hand-compiled/recomps/UnleashedRecomp",
+      launch_args: [],
+      env: {},
+      build_args: [],
+    },
+  },
+  {
+    schema_version: 1,
+    id: "starfox64-recomp-sample",
+    name: "Starship",
+    game_title: "Star Fox 64",
+    platform: "N64",
+    version: "1.0.0",
+    description:
+      "Native Linux desktop and handheld port loaded from a recomplauncher.json manifest with 60 FPS and analog controller support.",
+    author: "HarbourMasters",
+    mode: "standalone",
+    requires_mmap_min_addr_zero: false,
+    tags: ["N64", "Standalone"],
+    standalone: {
+      binary_path: "~/.local/share/hand-compiled/recomps/Starship/Starship.appimage",
+      working_dir: "~/.local/share/hand-compiled/recomps/Starship",
+      launch_args: [],
+      env: {},
+      build_args: [],
+    },
+  },
+];
+
+type MockListeners = {
+  started: ((ev: JobStartedEvent) => void)[];
+  log: ((ev: JobLogEvent) => void)[];
+  finished: ((ev: JobFinishedEvent) => void)[];
+};
+
+const mockListeners: MockListeners = { started: [], log: [], finished: [] };
+
+export const api = {
+  async getConfig(): Promise<LauncherConfig> {
+    if (!isTauriRuntime()) return { ...mockConfig };
+    return invoke<LauncherConfig>("get_config");
+  },
+
+  async updateConfig(newConfig: LauncherConfig): Promise<LauncherConfig> {
+    if (!isTauriRuntime()) {
+      mockConfig = { ...newConfig };
+      return mockConfig;
+    }
+    return invoke<LauncherConfig>("update_config", { newConfig });
+  },
+
+  async getSystemEnvironment(): Promise<SystemEnvironment> {
+    if (!isTauriRuntime()) {
+      return {
+        os_family: "linux",
+        distro_name: "Bazzite 41",
+        distro_id: "bazzite",
+        variant_id: "bazzite-deck",
+        is_immutable: true,
+        immutable_reasons: [
+          "Detected /run/ostree-booted (rpm-ostree / bootc immutable image)",
+          "os-release ID matches immutable distro 'bazzite'",
+        ],
+        has_distrobox: true,
+        distrobox_containers: [
+          {
+            id: "a1b2c3d4e5f6",
+            name: "recomp-dev",
+            status: "Up 2 hours",
+            image: "ghcr.io/ublue-os/arch-distrobox:latest",
+          },
+          {
+            id: "998877665544",
+            name: "ubuntu-clang",
+            status: "Exited (0) 2 days ago",
+            image: "docker.io/library/ubuntu:24.04",
+          },
+        ],
+        configured_container: mockConfig.distrobox_container,
+        is_steam_gaming_mode: false,
+      };
+    }
+    return invoke<SystemEnvironment>("get_system_environment");
+  },
+
+  async getLibrary(): Promise<RecompManifest[]> {
+    if (!isTauriRuntime()) return [...mockLibrary];
+    return invoke<RecompManifest[]>("get_library");
+  },
+
+  async importManifestFile(path: string): Promise<RecompManifest[]> {
+    if (!isTauriRuntime()) return [...mockLibrary];
+    return invoke<RecompManifest[]>("import_manifest_file", { path });
+  },
+
+  async saveManifestEntry(manifest: RecompManifest): Promise<RecompManifest[]> {
+    if (!isTauriRuntime()) {
+      const idx = mockLibrary.findIndex((m) => m.id === manifest.id);
+      if (idx >= 0) mockLibrary[idx] = manifest;
+      else mockLibrary = [...mockLibrary, manifest];
+      return [...mockLibrary];
+    }
+    return invoke<RecompManifest[]>("save_manifest_entry", { manifest });
+  },
+
+  async removeManifestEntry(id: string): Promise<RecompManifest[]> {
+    if (!isTauriRuntime()) {
+      mockLibrary = mockLibrary.filter((m) => m.id !== id);
+      return [...mockLibrary];
+    }
+    return invoke<RecompManifest[]>("remove_manifest_entry", { id });
+  },
+
+  async runRecompiler(
+    manifestId: string,
+    inputs: Record<string, string>
+  ): Promise<string> {
+    if (!isTauriRuntime()) {
+      const jobId = `job-${Date.now()}`;
+      const manifest = mockLibrary.find((m) => m.id === manifestId);
+      const outDir = inputs.output_dir || "~/.local/share/hand-compiled/compiled/out";
+      const dumpDir = inputs.exefs_romfs_dir || "/home/deck/Games/Switch/SampleTitle";
+      const cmdPreview = `distrobox enter --no-tty ${mockConfig.distrobox_container} -- python3 switchrecomp.py ${dumpDir} -o ${outDir}`;
+      mockListeners.started.forEach((cb) =>
+        cb({
+          job_id: jobId,
+          manifest_id: manifestId,
+          title: `Compile: ${manifest?.name ?? manifestId}`,
+          command_preview: cmdPreview,
+          via_distrobox: true,
+          container: mockConfig.distrobox_container,
+          started_at: new Date().toISOString(),
+        })
+      );
+      const demoLines: Array<["system" | "stdout" | "stderr", string]> = [
+        ["system", `Delegating compilation to Distrobox container '${mockConfig.distrobox_container}'`],
+        ["system", `$ ${cmdPreview}`],
+        ["stdout", "[Switch2RECOMP] Parsing NSO headers from exefs/main..."],
+        ["stdout", "[Switch2RECOMP] Lifting 14,820 AArch64 functions to C++ IR..."],
+        ["stdout", "[Switch2RECOMP] Compiling with clang++ -O3 -march=native..."],
+        ["stdout", `[Switch2RECOMP] Linked binary -> ${outDir}/game_recomp`],
+      ];
+      demoLines.forEach(([stream, line], idx) => {
+        setTimeout(() => {
+          mockListeners.log.forEach((cb) =>
+            cb({ job_id: jobId, stream, line, timestamp: new Date().toISOString() })
+          );
+          if (idx === demoLines.length - 1) {
+            mockListeners.finished.forEach((cb) =>
+              cb({
+                job_id: jobId,
+                manifest_id: manifestId,
+                exit_code: 0,
+                success: true,
+                cancelled: false,
+                duration_ms: 2450,
+                output_binary: `${outDir}/game_recomp`,
+              })
+            );
+          }
+        }, (idx + 1) * 350);
+      });
+      return jobId;
+    }
+    return invoke<string>("run_recompiler", { manifestId, inputs });
+  },
+
+  async launchStandalone(
+    manifestId: string,
+    extraArgs?: string[]
+  ): Promise<string> {
+    if (!isTauriRuntime()) {
+      const jobId = `launch-${Date.now()}`;
+      const manifest = mockLibrary.find((m) => m.id === manifestId);
+      mockListeners.started.forEach((cb) =>
+        cb({
+          job_id: jobId,
+          manifest_id: manifestId,
+          title: `Launch: ${manifest?.name ?? manifestId}`,
+          command_preview: manifest?.standalone?.binary_path ?? "./game",
+          via_distrobox: false,
+          container: null,
+          started_at: new Date().toISOString(),
+        })
+      );
+      setTimeout(() => {
+        mockListeners.log.forEach((cb) =>
+          cb({
+            job_id: jobId,
+            stream: "stdout",
+            line: `Launched ${manifest?.name} (web preview mode).`,
+            timestamp: new Date().toISOString(),
+          })
+        );
+        mockListeners.finished.forEach((cb) =>
+          cb({
+            job_id: jobId,
+            manifest_id: manifestId,
+            exit_code: 0,
+            success: true,
+            cancelled: false,
+            duration_ms: 420,
+            output_binary: manifest?.standalone?.binary_path ?? null,
+          })
+        );
+      }, 350);
+      return jobId;
+    }
+    return invoke<string>("launch_standalone", { manifestId, extraArgs });
+  },
+
+  async cancelJob(jobId: string): Promise<boolean> {
+    if (!isTauriRuntime()) return true;
+    return invoke<boolean>("cancel_job", { jobId });
+  },
+
+  async getMmapStatus(): Promise<MmapStatus> {
+    if (!isTauriRuntime()) {
+      return {
+        current_value: mockMmapZero ? 0 : 65536,
+        is_zero: mockMmapZero,
+        persisted: mockMmapZero,
+        sysctl_file: "/etc/sysctl.d/99-recomp-mmap.conf",
+        recommended_command:
+          "printf 'vm.mmap_min_addr = 0\\n' | sudo tee /etc/sysctl.d/99-recomp-mmap.conf && sudo sysctl --system && sudo sysctl -w vm.mmap_min_addr=0",
+        pkexec_available: true,
+        status_message: mockMmapZero
+          ? "Low-address memory mapping is enabled (0) and persisted across reboots."
+          : "Currently set to 65536. Some Switch, PS3, PS4, and Xbox 360 recomps require 0.",
+      };
+    }
+    return invoke<MmapStatus>("get_mmap_status");
+  },
+
+  async fixMmapMinAddr(): Promise<MmapApplyResult> {
+    if (!isTauriRuntime()) {
+      mockMmapZero = true;
+      const updated = await api.getMmapStatus();
+      return {
+        success: true,
+        stdout: "vm.mmap_min_addr = 0\n",
+        stderr: "",
+        updated_status: updated,
+      };
+    }
+    return invoke<MmapApplyResult>("fix_mmap_min_addr");
+  },
+
+  async getSteamProfiles(): Promise<SteamUserProfile[]> {
+    if (!isTauriRuntime()) {
+      return [
+        {
+          user_id: "102938475",
+          shortcuts_vdf_path:
+            "/home/deck/.local/share/Steam/userdata/102938475/config/shortcuts.vdf",
+          shortcuts_exists: true,
+          steam_root: "/home/deck/.local/share/Steam/userdata",
+        },
+      ];
+    }
+    return invoke<SteamUserProfile[]>("get_steam_profiles");
+  },
+
+  async injectSteamShortcut(
+    request: SteamShortcutRequest
+  ): Promise<SteamInjectResult> {
+    if (!isTauriRuntime()) {
+      return {
+        steam_user_id: request.steam_user_id || "102938475",
+        shortcuts_vdf_path:
+          "/home/deck/.local/share/Steam/userdata/102938475/config/shortcuts.vdf",
+        backup_path:
+          "/home/deck/.local/share/Steam/userdata/102938475/config/shortcuts.vdf.bak",
+        app_id: 2847192011,
+        updated_existing: false,
+        total_shortcuts: 4,
+      };
+    }
+    return invoke<SteamInjectResult>("inject_steam_shortcut", { request });
+  },
+
+  async pickPath(options: {
+    directory?: boolean;
+    title?: string;
+    filters?: Array<{ name: string; extensions: string[] }>;
+  }): Promise<string | null> {
+    if (!isTauriRuntime()) {
+      return window.prompt(options.title || "Enter path:") || null;
+    }
+    const result = await open({
+      directory: options.directory ?? false,
+      multiple: false,
+      title: options.title,
+      filters: options.filters,
+    });
+    if (typeof result === "string") return result;
+    return null;
+  },
+
+  async toggleFullscreen(): Promise<boolean> {
+    if (!isTauriRuntime()) {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen().catch(() => {});
+        return true;
+      } else {
+        await document.exitFullscreen().catch(() => {});
+        return false;
+      }
+    }
+    const win = getCurrentWindow();
+    const current = await win.isFullscreen();
+    await win.setFullscreen(!current);
+    return !current;
+  },
+
+  async subscribeJobEvents(handlers: {
+    onStarted: (ev: JobStartedEvent) => void;
+    onLog: (ev: JobLogEvent) => void;
+    onFinished: (ev: JobFinishedEvent) => void;
+  }): Promise<() => void> {
+    if (!isTauriRuntime()) {
+      mockListeners.started.push(handlers.onStarted);
+      mockListeners.log.push(handlers.onLog);
+      mockListeners.finished.push(handlers.onFinished);
+      return () => {
+        mockListeners.started = mockListeners.started.filter(
+          (cb) => cb !== handlers.onStarted
+        );
+        mockListeners.log = mockListeners.log.filter((cb) => cb !== handlers.onLog);
+        mockListeners.finished = mockListeners.finished.filter(
+          (cb) => cb !== handlers.onFinished
+        );
+      };
+    }
+
+    const unlisteners: UnlistenFn[] = [];
+    unlisteners.push(
+      await listen<JobStartedEvent>("recomp:job-started", (e) =>
+        handlers.onStarted(e.payload)
+      )
+    );
+    unlisteners.push(
+      await listen<JobLogEvent>("recomp:log", (e) => handlers.onLog(e.payload))
+    );
+    unlisteners.push(
+      await listen<JobFinishedEvent>("recomp:job-finished", (e) =>
+        handlers.onFinished(e.payload)
+      )
+    );
+
+    return () => {
+      unlisteners.forEach((u) => u());
+    };
+  },
+};

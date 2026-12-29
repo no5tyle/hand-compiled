@@ -1,0 +1,157 @@
+export type RecompMode = "standalone" | "cli_recompiler";
+export type InputFieldKind = "directory" | "file" | "text";
+export type ThemePreference = "system" | "light" | "dark";
+
+export interface RecompilerInputField {
+  key: string;
+  label: string;
+  kind: InputFieldKind;
+  placeholder: string;
+  default_value: string;
+  required: boolean;
+  help_text?: string | null;
+}
+
+export interface StandaloneConfig {
+  binary_path: string;
+  working_dir?: string | null;
+  launch_args: string[];
+  env: Record<string, string>;
+  build_command?: string | null;
+  build_args: string[];
+}
+
+export interface CliRecompilerConfig {
+  command: string;
+  args_template: string[];
+  working_dir?: string | null;
+  inputs: RecompilerInputField[];
+  expected_output_binary?: string | null;
+  env: Record<string, string>;
+  prefer_distrobox: boolean;
+}
+
+export interface RecompManifest {
+  schema_version: number;
+  id: string;
+  name: string;
+  game_title?: string | null;
+  platform: string;
+  version: string;
+  description: string;
+  author?: string | null;
+  repo_url?: string | null;
+  cover_art?: string | null;
+  icon?: string | null;
+  mode: RecompMode;
+  requires_mmap_min_addr_zero: boolean;
+  tags: string[];
+  standalone?: StandaloneConfig | null;
+  recompiler?: CliRecompilerConfig | null;
+  manifest_path?: string | null;
+}
+
+export interface LauncherConfig {
+  theme: ThemePreference;
+  show_advanced_settings: boolean;
+  distrobox_container: string;
+  force_distrobox: boolean;
+  library_dirs: string[];
+  default_output_dir: string;
+  steam_userdata_dir?: string | null;
+  preferred_steam_user_id?: string | null;
+  big_picture_fullscreen: boolean;
+}
+
+export interface DistroboxContainer {
+  id: string;
+  name: string;
+  status: string;
+  image: string;
+}
+
+export interface SystemEnvironment {
+  os_family: string;
+  distro_name: string;
+  distro_id: string;
+  variant_id?: string | null;
+  is_immutable: boolean;
+  immutable_reasons: string[];
+  has_distrobox: boolean;
+  distrobox_containers: DistroboxContainer[];
+  configured_container: string;
+  is_steam_gaming_mode: boolean;
+}
+
+export interface MmapStatus {
+  current_value: number | null;
+  is_zero: boolean;
+  persisted: boolean;
+  sysctl_file: string;
+  recommended_command: string;
+  pkexec_available: boolean;
+  status_message: string;
+}
+
+export interface MmapApplyResult {
+  success: boolean;
+  stdout: string;
+  stderr: string;
+  updated_status: MmapStatus;
+}
+
+export interface SteamUserProfile {
+  user_id: string;
+  shortcuts_vdf_path: string;
+  shortcuts_exists: boolean;
+  steam_root: string;
+}
+
+export interface SteamShortcutRequest {
+  app_name: string;
+  exe_path: string;
+  start_dir?: string | null;
+  icon_path?: string | null;
+  launch_options?: string | null;
+  tags: string[];
+  steam_user_id?: string | null;
+}
+
+export interface SteamInjectResult {
+  steam_user_id: string;
+  shortcuts_vdf_path: string;
+  backup_path?: string | null;
+  app_id: number;
+  updated_existing: boolean;
+  total_shortcuts: number;
+}
+
+export interface JobStartedEvent {
+  job_id: string;
+  manifest_id: string;
+  title: string;
+  command_preview: string;
+  via_distrobox: boolean;
+  container?: string | null;
+  started_at: string;
+}
+
+export interface JobLogEvent {
+  job_id: string;
+  stream: "stdout" | "stderr" | "system";
+  line: string;
+  timestamp: string;
+}
+
+export interface JobFinishedEvent {
+  job_id: string;
+  manifest_id: string;
+  exit_code: number | null;
+  success: boolean;
+  cancelled: boolean;
+  duration_ms: number;
+  output_binary?: string | null;
+}
+
+export type ActiveTab = "library" | "recompilers" | "console" | "settings";
+export type SettingsSection = "general" | "steam" | "system" | "advanced";

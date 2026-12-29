@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "unleashed-recomp",
+  "name": "Unleashed Recompiled",
+  "game_title": "Xbox 360 Static Recompilation",
+  "platform": "Xbox 360",
+  "version": "1.0.3",
+  "description": "Standalone pre-built static recompilation requiring vm.mmap_min_addr=0 on Linux kernels.",
+  "author": "Hedge-Dev",
+  "repo_url": "https://github.com/hedge-dev/UnleashedRecomp",
+  "icon": "./icon.png",
+  "mode": "standalone",
+  "requires_mmap_min_addr_zero": true,
+  "tags": ["Xbox 360", "Standalone", "Recomp"],
+  "standalone": {
+    "binary_path": "./UnleashedRecomp",
+    "working_dir": ".",
+    "launch_args": [],
+    "env": {
+      "SDL_VIDEODRIVER": "wayland,x11"
+    }
+  }
+}

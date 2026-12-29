@@ -1,0 +1,492 @@
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Instant;
+use tauri::{AppHandle, Emitter};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::Command;
+use tokio::sync::{oneshot, Mutex};
+use uuid::Uuid;
+
+use crate::config::LauncherConfig;
+use crate::distro::SystemEnvironment;
+use crate::manifest::{
+    render_args_template, render_string_template, RecompManifest, RecompMode,
+};
+
+pub const EVENT_JOB_STARTED: &str = "recomp:job-started";
+pub const EVENT_JOB_LOG: &str = "recomp:log";
+pub const EVENT_JOB_FINISHED: &str = "recomp:job-finished";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JobStartedEvent {
+    pub job_id: String,
+    pub manifest_id: String,
+    pub title: String,
+    pub command_preview: String,
+    pub via_distrobox: bool,
+    pub container: Option<String>,
+    pub started_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JobLogEvent {
+    pub job_id: String,
+    pub stream: String, // "stdout" | "stderr" | "system"
+    pub line: String,
+    pub timestamp: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JobFinishedEvent {
+    pub job_id: String,
+    pub manifest_id: String,
+    pub exit_code: Option<i32>,
+    pub success: bool,
+    pub cancelled: bool,
+    pub duration_ms: u64,
+    pub output_binary: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutionPlan {
+    pub program: String,
+    pub args: Vec<String>,
+    pub working_dir: Option<String>,
+    pub env: HashMap<String, String>,
+    pub via_distrobox: bool,
+    pub container: Option<String>,
+    pub preview: String,
+}
+
+#[derive(Default)]
+pub struct JobManager {
+    cancel_handles: Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
+}
+
+impl JobManager {
+    pub async fn cancel(&self, job_id: &str) -> bool {
+        let mut map = self.cancel_handles.lock().await;
+        if let Some(tx) = map.remove(job_id) {
+            let _ = tx.send(());
+            true
+        } else {
+            false
+        }
+    }
+
+    pub async fn list_active(&self) -> Vec<String> {
+        let map = self.cancel_handles.lock().await;
+        map.keys().cloned().collect()
+    }
+}
+
+/// Pure function deciding whether to run directly on the host or delegate to Distrobox
+/// on immutable Linux distros (Bazzite, SteamOS, Fedora Atomic, etc.).
+pub fn build_execution_plan(
+    program: &str,
+    args: &[String],
+    working_dir: Option<&str>,
+    env: HashMap<String, String>,
+    prefer_distrobox: bool,
+    env_info: &SystemEnvironment,
+    cfg: &LauncherConfig,
+) -> ExecutionPlan {
+    let should_use_distrobox =
+        prefer_distrobox && (env_info.is_immutable || cfg.force_distrobox);
+
+    let expanded_wd = working_dir.map(|wd| shellexpand::tilde(wd).into_owned());
+
+    if should_use_distrobox && !cfg.distrobox_container.trim().is_empty() {
+        let container = cfg.distrobox_container.trim().to_string();
+        let mut db_args = vec![
+            "enter".to_string(),
+            "--no-tty".to_string(),
+            container.clone(),
+            "--".to_string(),
+            program.to_string(),
+        ];
+        db_args.extend(args.iter().cloned());
+
+        let preview = format!(
+            "distrobox enter --no-tty {} -- {} {}",
+            container,
+            program,
+            shell_preview_args(args)
+        )
+        .trim()
+        .to_string();
+
+        ExecutionPlan {
+            program: "distrobox".to_string(),
+            args: db_args,
+            working_dir: expanded_wd,
+            env,
+            via_distrobox: true,
+            container: Some(container),
+            preview,
+        }
+    } else {
+        let preview = format!("{} {}", program, shell_preview_args(args))
+            .trim()
+            .to_string();
+
+        ExecutionPlan {
+            program: shellexpand::tilde(program).into_owned(),
+            args: args.to_vec(),
+            working_dir: expanded_wd,
+            env,
+            via_distrobox: false,
+            container: None,
+            preview,
+        }
+    }
+}
+
+fn shell_preview_args(args: &[String]) -> String {
+    args.iter()
+        .map(|a| {
+            if a.contains(' ') {
+                format!("\"{a}\"")
+            } else {
+                a.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Start a CLI recompiler job (e.g., Switch2RECOMP) and stream stdout/stderr to the Tauri UI.
+pub async fn start_recompiler_job(
+    app: AppHandle,
+    jobs: Arc<JobManager>,
+    manifest: RecompManifest,
+    inputs: HashMap<String, String>,
+    env_info: SystemEnvironment,
+    cfg: LauncherConfig,
+) -> Result<String, String> {
+    if manifest.mode != RecompMode::CliRecompiler {
+        return Err("Manifest is not a CLI recompiler entry".to_string());
+    }
+    let recomp = manifest
+        .recompiler
+        .as_ref()
+        .ok_or_else(|| "Missing recompiler configuration in manifest".to_string())?;
+
+    let args = render_args_template(&recomp.args_template, &inputs)?;
+    let expected_binary = recomp
+        .expected_output_binary
+        .as_ref()
+        .map(|tpl| render_string_template(tpl, &inputs));
+
+    let plan = build_execution_plan(
+        &recomp.command,
+        &args,
+        recomp.working_dir.as_deref(),
+        recomp.env.clone(),
+        recomp.prefer_distrobox,
+        &env_info,
+        &cfg,
+    );
+
+    spawn_streaming_job(
+        app,
+        jobs,
+        manifest.id,
+        format!("Recompile: {}", manifest.name),
+        plan,
+        expected_binary,
+    )
+    .await
+}
+
+/// Launch a standalone pre-built game recompilation and stream its logs to the UI.
+pub async fn launch_standalone_game(
+    app: AppHandle,
+    jobs: Arc<JobManager>,
+    manifest: RecompManifest,
+    extra_args: Vec<String>,
+    env_info: SystemEnvironment,
+    cfg: LauncherConfig,
+) -> Result<String, String> {
+    let standalone = manifest
+        .standalone
+        .as_ref()
+        .ok_or_else(|| "Manifest is missing standalone configuration".to_string())?;
+
+    let mut args = standalone.launch_args.clone();
+    args.extend(extra_args);
+
+    // Pre-built standalone binaries run natively on the host for full GPU/Vulkan/Gamescope access
+    let plan = build_execution_plan(
+        &standalone.binary_path,
+        &args,
+        standalone.working_dir.as_deref(),
+        standalone.env.clone(),
+        false,
+        &env_info,
+        &cfg,
+    );
+
+    spawn_streaming_job(
+        app,
+        jobs,
+        manifest.id,
+        format!("Launch: {}", manifest.name),
+        plan,
+        Some(shellexpand::tilde(&standalone.binary_path).into_owned()),
+    )
+    .await
+}
+
+async fn spawn_streaming_job(
+    app: AppHandle,
+    jobs: Arc<JobManager>,
+    manifest_id: String,
+    title: String,
+    plan: ExecutionPlan,
+    output_binary: Option<String>,
+) -> Result<String, String> {
+    let job_id = Uuid::new_v4().to_string();
+
+    let mut cmd = Command::new(&plan.program);
+    cmd.args(&plan.args)
+        .envs(&plan.env)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    if let Some(ref wd) = plan.working_dir {
+        if !wd.is_empty() && std::path::Path::new(wd).is_dir() {
+            cmd.current_dir(wd);
+        }
+    }
+
+    let mut child = cmd.spawn().map_err(|e| {
+        format!(
+            "Failed to start '{}' ({}): {e}",
+            plan.program, plan.preview
+        )
+    })?;
+
+    let started = JobStartedEvent {
+        job_id: job_id.clone(),
+        manifest_id: manifest_id.clone(),
+        title,
+        command_preview: plan.preview.clone(),
+        via_distrobox: plan.via_distrobox,
+        container: plan.container.clone(),
+        started_at: Utc::now().to_rfc3339(),
+    };
+    let _ = app.emit(EVENT_JOB_STARTED, &started);
+
+    if plan.via_distrobox {
+        let _ = app.emit(
+            EVENT_JOB_LOG,
+            JobLogEvent {
+                job_id: job_id.clone(),
+                stream: "system".to_string(),
+                line: format!(
+                    "Immutable Linux detected — delegating execution to Distrobox container '{}'",
+                    plan.container.as_deref().unwrap_or("default")
+                ),
+                timestamp: Utc::now().to_rfc3339(),
+            },
+        );
+    }
+
+    let _ = app.emit(
+        EVENT_JOB_LOG,
+        JobLogEvent {
+            job_id: job_id.clone(),
+            stream: "system".to_string(),
+            line: format!("$ {}", plan.preview),
+            timestamp: Utc::now().to_rfc3339(),
+        },
+    );
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
+    {
+        let mut guard = jobs.cancel_handles.lock().await;
+        guard.insert(job_id.clone(), cancel_tx);
+    }
+
+    let job_id_bg = job_id.clone();
+    let jobs_bg = Arc::clone(&jobs);
+
+    tokio::spawn(async move {
+        let started_instant = Instant::now();
+
+        let stdout_task = stdout.map(|out| {
+            let app_clone = app.clone();
+            let jid = job_id_bg.clone();
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(out).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let _ = app_clone.emit(
+                        EVENT_JOB_LOG,
+                        JobLogEvent {
+                            job_id: jid.clone(),
+                            stream: "stdout".to_string(),
+                            line,
+                            timestamp: Utc::now().to_rfc3339(),
+                        },
+                    );
+                }
+            })
+        });
+
+        let stderr_task = stderr.map(|err| {
+            let app_clone = app.clone();
+            let jid = job_id_bg.clone();
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(err).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let _ = app_clone.emit(
+                        EVENT_JOB_LOG,
+                        JobLogEvent {
+                            job_id: jid.clone(),
+                            stream: "stderr".to_string(),
+                            line,
+                            timestamp: Utc::now().to_rfc3339(),
+                        },
+                    );
+                }
+            })
+        });
+
+        let (exit_code, success, cancelled) = tokio::select! {
+            status_res = child.wait() => {
+                match status_res {
+                    Ok(status) => (status.code(), status.success(), false),
+                    Err(e) => {
+                        let _ = app.emit(
+                            EVENT_JOB_LOG,
+                            JobLogEvent {
+                                job_id: job_id_bg.clone(),
+                                stream: "stderr".to_string(),
+                                line: format!("Process wait error: {e}"),
+                                timestamp: Utc::now().to_rfc3339(),
+                            },
+                        );
+                        (None, false, false)
+                    }
+                }
+            }
+            _ = &mut cancel_rx => {
+                let _ = child.kill().await;
+                let _ = app.emit(
+                    EVENT_JOB_LOG,
+                    JobLogEvent {
+                        job_id: job_id_bg.clone(),
+                        stream: "system".to_string(),
+                        line: "Process terminated by user.".to_string(),
+                        timestamp: Utc::now().to_rfc3339(),
+                    },
+                );
+                (None, false, true)
+            }
+        };
+
+        if let Some(t) = stdout_task {
+            let _ = t.await;
+        }
+        if let Some(t) = stderr_task {
+            let _ = t.await;
+        }
+
+        {
+            let mut guard = jobs_bg.cancel_handles.lock().await;
+            guard.remove(&job_id_bg);
+        }
+
+        let _ = app.emit(
+            EVENT_JOB_FINISHED,
+            JobFinishedEvent {
+                job_id: job_id_bg,
+                manifest_id,
+                exit_code,
+                success,
+                cancelled,
+                duration_ms: started_instant.elapsed().as_millis() as u64,
+                output_binary,
+            },
+        );
+    });
+
+    Ok(job_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mock_env(is_immutable: bool) -> SystemEnvironment {
+        SystemEnvironment {
+            os_family: "linux".to_string(),
+            distro_name: if is_immutable { "Bazzite" } else { "Arch Linux" }.to_string(),
+            distro_id: if is_immutable { "bazzite" } else { "arch" }.to_string(),
+            variant_id: None,
+            is_immutable,
+            immutable_reasons: vec![],
+            has_distrobox: true,
+            distrobox_containers: vec![],
+            configured_container: "recomp-dev".to_string(),
+            is_steam_gaming_mode: false,
+        }
+    }
+
+    #[test]
+    fn delegates_switch2recomp_to_distrobox_on_immutable_distro() {
+        let env = mock_env(true);
+        let cfg = LauncherConfig {
+            distrobox_container: "recomp-dev".to_string(),
+            ..Default::default()
+        };
+        let args = vec![
+            "switchrecomp.py".to_string(),
+            "/games/dump".to_string(),
+            "-o".to_string(),
+            "/games/out".to_string(),
+        ];
+
+        let plan = build_execution_plan("python3", &args, Some("/tools"), HashMap::new(), true, &env, &cfg);
+        assert!(plan.via_distrobox);
+        assert_eq!(plan.program, "distrobox");
+        assert_eq!(
+            plan.args,
+            vec![
+                "enter",
+                "--no-tty",
+                "recomp-dev",
+                "--",
+                "python3",
+                "switchrecomp.py",
+                "/games/dump",
+                "-o",
+                "/games/out"
+            ]
+        );
+    }
+
+    #[test]
+    fn runs_directly_on_mutable_distro_unless_forced() {
+        let env = mock_env(false);
+        let mut cfg = LauncherConfig::default();
+        let args = vec!["switchrecomp.py".to_string()];
+
+        let direct = build_execution_plan("python3", &args, None, HashMap::new(), true, &env, &cfg);
+        assert!(!direct.via_distrobox);
+        assert_eq!(direct.program, "python3");
+
+        cfg.force_distrobox = true;
+        let forced = build_execution_plan("python3", &args, None, HashMap::new(), true, &env, &cfg);
+        assert!(forced.via_distrobox);
+        assert_eq!(forced.program, "distrobox");
+    }
+}

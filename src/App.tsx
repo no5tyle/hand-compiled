@@ -1,0 +1,613 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Cpu,
+  Gamepad2,
+  Maximize2,
+  Moon,
+  Settings,
+  Sun,
+  Terminal,
+} from "lucide-react";
+import { api } from "./lib/tauri";
+import { useGamepad, type GamepadAction } from "./hooks/useGamepad";
+import { ControllerFooter } from "./components/ControllerFooter";
+import { LibraryView } from "./components/LibraryView";
+import { RecompilersView } from "./components/RecompilersView";
+import { ConsoleView } from "./components/ConsoleView";
+import { SettingsView } from "./components/SettingsView";
+import type {
+  ActiveTab,
+  JobFinishedEvent,
+  JobLogEvent,
+  JobStartedEvent,
+  LauncherConfig,
+  MmapStatus,
+  RecompManifest,
+  SettingsSection,
+  SteamUserProfile,
+  SystemEnvironment,
+} from "./types";
+
+const TABS: Array<{ id: ActiveTab; label: string; icon: React.ReactNode }> = [
+  { id: "library", label: "Library", icon: <Gamepad2 className="h-4 w-4" /> },
+  { id: "recompilers", label: "Recompilers", icon: <Cpu className="h-4 w-4" /> },
+  { id: "console", label: "Console", icon: <Terminal className="h-4 w-4" /> },
+  { id: "settings", label: "Settings", icon: <Settings className="h-4 w-4" /> },
+];
+
+interface ToastMessage {
+  id: number;
+  tone: "success" | "error" | "info";
+  text: string;
+}
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>("library");
+  const [settingsSection, setSettingsSection] =
+    useState<SettingsSection>("general");
+  const [selectedPlatform, setSelectedPlatform] = useState<string>("All");
+
+  const [config, setConfig] = useState<LauncherConfig | null>(null);
+  const [env, setEnv] = useState<SystemEnvironment | null>(null);
+  const [mmap, setMmap] = useState<MmapStatus | null>(null);
+  const [library, setLibrary] = useState<RecompManifest[]>([]);
+  const [steamProfiles, setSteamProfiles] = useState<SteamUserProfile[]>([]);
+  const [resolvedDark, setResolvedDark] = useState<boolean>(false);
+
+  const [libraryFocus, setLibraryFocus] = useState(0);
+  const [recompilerFocus, setRecompilerFocus] = useState(0);
+
+  const [toolInputs, setToolInputs] = useState<
+    Record<string, Record<string, string>>
+  >({});
+
+  const [currentJob, setCurrentJob] = useState<JobStartedEvent | null>(null);
+  const [lastFinished, setLastFinished] = useState<JobFinishedEvent | null>(null);
+  const [logs, setLogs] = useState<JobLogEvent[]>([]);
+  const [isRunning, setIsRunning] = useState(false);
+  const [fixingMmap, setFixingMmap] = useState(false);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const notify = useCallback(
+    (text: string, tone: ToastMessage["tone"] = "info") => {
+      const id = Date.now();
+      setToast({ id, text, tone });
+      setTimeout(() => {
+        setToast((curr) => (curr?.id === id ? null : curr));
+      }, 4200);
+    },
+    []
+  );
+
+  // Synchronize light / dark / system theme class on <html>
+  useEffect(() => {
+    const pref = config?.theme ?? "light";
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+
+    const apply = () => {
+      const isDark = pref === "dark" || (pref === "system" && mq.matches);
+      document.documentElement.classList.toggle("dark", isDark);
+      setResolvedDark(isDark);
+    };
+
+    apply();
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, [config?.theme]);
+
+  const standaloneGames = useMemo(
+    () => library.filter((m) => m.mode === "standalone"),
+    [library]
+  );
+  const cliRecompilers = useMemo(
+    () => library.filter((m) => m.mode === "cli_recompiler"),
+    [library]
+  );
+  const filteredRecompilers = useMemo(
+    () =>
+      selectedPlatform === "All"
+        ? cliRecompilers
+        : cliRecompilers.filter((m) => m.platform === selectedPlatform),
+    [cliRecompilers, selectedPlatform]
+  );
+
+  const refreshSystem = useCallback(async () => {
+    const [cfg, sysEnv, mmapRes, lib, profiles] = await Promise.all([
+      api.getConfig(),
+      api.getSystemEnvironment(),
+      api.getMmapStatus(),
+      api.getLibrary(),
+      api.getSteamProfiles(),
+    ]);
+    setConfig(cfg);
+    setEnv(sysEnv);
+    setMmap(mmapRes);
+    setLibrary(lib);
+    setSteamProfiles(profiles);
+  }, []);
+
+  useEffect(() => {
+    refreshSystem().catch((err) => notify(String(err), "error"));
+  }, [refreshSystem, notify]);
+
+  useEffect(() => {
+    let active = true;
+    let cleanup: (() => void) | undefined;
+    api
+      .subscribeJobEvents({
+        onStarted: (ev) => {
+          setCurrentJob(ev);
+          setLastFinished(null);
+          setLogs([]);
+          setIsRunning(true);
+        },
+        onLog: (ev) => {
+          setLogs((prev) => [...prev.slice(-1500), ev]);
+        },
+        onFinished: (ev) => {
+          setLastFinished(ev);
+          setIsRunning(false);
+          if (ev.success) {
+            notify("Build completed successfully.", "success");
+          } else if (ev.cancelled) {
+            notify("Job cancelled.", "info");
+          } else {
+            notify(`Process exited with code ${ev.exit_code ?? "error"}.`, "error");
+          }
+        },
+      })
+      .then((unsub) => {
+        if (!active) unsub();
+        else cleanup = unsub;
+      });
+    return () => {
+      active = false;
+      cleanup?.();
+    };
+  }, [notify]);
+
+  const handleUpdateConfig = useCallback(async (next: LauncherConfig) => {
+    const saved = await api.updateConfig(next);
+    setConfig(saved);
+    const [sysEnv, profiles] = await Promise.all([
+      api.getSystemEnvironment(),
+      api.getSteamProfiles(),
+    ]);
+    setEnv(sysEnv);
+    setSteamProfiles(profiles);
+  }, []);
+
+  const handleQuickToggleTheme = useCallback(() => {
+    if (!config) return;
+    handleUpdateConfig({
+      ...config,
+      theme: resolvedDark ? "light" : "dark",
+    });
+  }, [config, resolvedDark, handleUpdateConfig]);
+
+  const handleUpdateToolInput = useCallback(
+    (toolId: string, key: string, value: string) => {
+      setToolInputs((prev) => ({
+        ...prev,
+        [toolId]: {
+          ...(prev[toolId] || {}),
+          [key]: value,
+        },
+      }));
+    },
+    []
+  );
+
+  const handleLaunchGame = useCallback(
+    async (game: RecompManifest) => {
+      try {
+        await api.launchStandalone(game.id);
+        setActiveTab("console");
+        notify(`Launched ${game.name}`, "success");
+      } catch (err) {
+        notify(String(err), "error");
+      }
+    },
+    [notify]
+  );
+
+  const handleRunRecompiler = useCallback(
+    async (tool: RecompManifest) => {
+      const values = toolInputs[tool.id] || {};
+      try {
+        await api.runRecompiler(tool.id, values);
+        setActiveTab("console");
+      } catch (err) {
+        notify(String(err), "error");
+      }
+    },
+    [toolInputs, notify]
+  );
+
+  const handleInjectSteam = useCallback(
+    async (params: {
+      appName: string;
+      exePath: string;
+      startDir?: string | null;
+      iconPath?: string | null;
+      launchOptions?: string | null;
+      tags?: string[];
+    }) => {
+      try {
+        const res = await api.injectSteamShortcut({
+          app_name: params.appName,
+          exe_path: params.exePath,
+          start_dir: params.startDir ?? null,
+          icon_path: params.iconPath ?? null,
+          launch_options: params.launchOptions ?? null,
+          tags: params.tags ?? ["Recomp"],
+          steam_user_id: config?.preferred_steam_user_id ?? null,
+        });
+        notify(
+          `${res.updated_existing ? "Updated" : "Added"} '${params.appName}' in Steam shortcuts.vdf (Account ${res.steam_user_id}).`,
+          "success"
+        );
+      } catch (err) {
+        notify(String(err), "error");
+      }
+    },
+    [config, notify]
+  );
+
+  const handleFixMmap = useCallback(async () => {
+    setFixingMmap(true);
+    try {
+      const res = await api.fixMmapMinAddr();
+      setMmap(res.updated_status);
+      if (res.success) {
+        notify("Enabled and persisted vm.mmap_min_addr = 0.", "success");
+      } else {
+        notify(res.stderr || "Could not apply sysctl setting.", "error");
+      }
+    } catch (err) {
+      notify(String(err), "error");
+    } finally {
+      setFixingMmap(false);
+    }
+  }, [notify]);
+
+  const handleImportManifest = useCallback(async () => {
+    const picked = await api.pickPath({
+      directory: false,
+      title: "Select recomplauncher.json manifest",
+      filters: [{ name: "Recomp Manifest", extensions: ["json"] }],
+    });
+    if (!picked) return;
+    try {
+      const updated = await api.importManifestFile(picked);
+      setLibrary(updated);
+      notify(`Imported ${picked}`, "success");
+    } catch (err) {
+      notify(String(err), "error");
+    }
+  }, [notify]);
+
+  const handleGamepadAction = useCallback(
+    (action: GamepadAction) => {
+      if (action === "TAB_NEXT" || action === "TAB_PREV") {
+        const idx = TABS.findIndex((t) => t.id === activeTab);
+        const nextIdx =
+          action === "TAB_NEXT"
+            ? (idx + 1) % TABS.length
+            : (idx - 1 + TABS.length) % TABS.length;
+        setActiveTab(TABS[nextIdx].id);
+        return;
+      }
+
+      if (action === "START") {
+        api.toggleFullscreen().catch(() => {});
+        return;
+      }
+
+      if (activeTab === "library") {
+        const count = standaloneGames.length;
+        if (count === 0) return;
+        if (action === "RIGHT" || action === "DOWN") {
+          setLibraryFocus((i) => (i + 1) % count);
+        } else if (action === "LEFT" || action === "UP") {
+          setLibraryFocus((i) => (i - 1 + count) % count);
+        } else if (action === "CONFIRM") {
+          const game = standaloneGames[libraryFocus];
+          if (game) handleLaunchGame(game);
+        } else if (action === "SECONDARY") {
+          const game = standaloneGames[libraryFocus];
+          if (game?.standalone) {
+            handleInjectSteam({
+              appName: game.name,
+              exePath: game.standalone.binary_path,
+              startDir: game.standalone.working_dir,
+              iconPath: game.icon,
+              launchOptions: game.standalone.launch_args.join(" "),
+              tags: game.tags,
+            });
+          }
+        }
+      } else if (activeTab === "recompilers") {
+        const count = filteredRecompilers.length;
+        if (count === 0) return;
+        if (action === "DOWN" || action === "RIGHT") {
+          setRecompilerFocus((i) => (i + 1) % count);
+        } else if (action === "UP" || action === "LEFT") {
+          setRecompilerFocus((i) => (i - 1 + count) % count);
+        } else if (action === "CONFIRM") {
+          const tool = filteredRecompilers[recompilerFocus];
+          if (tool) handleRunRecompiler(tool);
+        } else if (action === "SECONDARY") {
+          const tool = filteredRecompilers[recompilerFocus];
+          const tpl = tool?.recompiler?.expected_output_binary;
+          if (tool && tpl) {
+            const vals = toolInputs[tool.id] || {};
+            let resolved = tpl;
+            for (const [k, v] of Object.entries(vals)) {
+              resolved = resolved.replace(`{${k}}`, v);
+            }
+            handleInjectSteam({
+              appName: `${tool.name} Output`,
+              exePath: resolved,
+              tags: [tool.platform, "Recomp"],
+            });
+          }
+        }
+      } else if (activeTab === "console") {
+        if (action === "SECONDARY") {
+          if (isRunning && currentJob) {
+            api.cancelJob(currentJob.job_id);
+          } else if (lastFinished?.success && lastFinished.output_binary) {
+            handleInjectSteam({
+              appName:
+                currentJob?.title.replace(/^(Compile|Recompile|Launch):\s*/, "") ||
+                "Compiled Recomp",
+              exePath: lastFinished.output_binary,
+              tags: ["Recomp"],
+            });
+          }
+        } else if (action === "BACK") {
+          setActiveTab("library");
+        }
+      } else if (activeTab === "settings") {
+        const sections: SettingsSection[] = config?.show_advanced_settings
+          ? ["general", "steam", "system", "advanced"]
+          : ["general", "steam", "system"];
+        const idx = sections.indexOf(settingsSection);
+        if (action === "DOWN") {
+          setSettingsSection(sections[(idx + 1) % sections.length]);
+        } else if (action === "UP") {
+          setSettingsSection(
+            sections[(idx - 1 + sections.length) % sections.length]
+          );
+        }
+      }
+    },
+    [
+      activeTab,
+      standaloneGames,
+      libraryFocus,
+      filteredRecompilers,
+      recompilerFocus,
+      toolInputs,
+      isRunning,
+      currentJob,
+      lastFinished,
+      config?.show_advanced_settings,
+      settingsSection,
+      handleLaunchGame,
+      handleRunRecompiler,
+      handleInjectSteam,
+    ]
+  );
+
+  const gamepad = useGamepad(handleGamepadAction);
+
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-neutral-50 text-neutral-900 dark:bg-[#0e0f12] dark:text-neutral-100">
+      {/* Flat Top Header */}
+      <header className="flex h-14 shrink-0 items-center justify-between border-b border-neutral-200 bg-white px-5 dark:border-neutral-800 dark:bg-[#14161a]">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-7 w-7 items-center justify-center rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900">
+            <Gamepad2 className="h-4 w-4" />
+          </div>
+          <span className="text-sm font-semibold tracking-tight text-neutral-900 dark:text-neutral-100">
+            Hand Compiled
+          </span>
+        </div>
+
+        {/* Clean Segmented Navigation */}
+        <nav className="flex items-center gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-900">
+          {TABS.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-medium transition ${
+                  active
+                    ? "bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50"
+                    : "text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100"
+                }`}
+              >
+                {tab.icon}
+                {tab.label}
+                {tab.id === "console" && isRunning && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-blue-600 dark:bg-blue-400" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Theme & Window Controls */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleQuickToggleTheme}
+            title={resolvedDark ? "Switch to Light theme" : "Switch to Dark theme"}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+          >
+            {resolvedDark ? (
+              <>
+                <Sun className="h-3.5 w-3.5" />
+                <span>Light</span>
+              </>
+            ) : (
+              <>
+                <Moon className="h-3.5 w-3.5" />
+                <span>Dark</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => api.toggleFullscreen().catch(() => {})}
+            title="Toggle fullscreen"
+            className="rounded-lg border border-neutral-200 bg-white p-1.5 text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-900 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="relative min-h-0 flex-1 overflow-hidden p-5">
+        {activeTab === "library" && (
+          <LibraryView
+            games={standaloneGames}
+            focusedIndex={Math.min(
+              libraryFocus,
+              Math.max(0, standaloneGames.length - 1)
+            )}
+            onFocusIndex={setLibraryFocus}
+            mmapStatus={mmap}
+            showAdvanced={Boolean(config?.show_advanced_settings)}
+            onLaunch={handleLaunchGame}
+            onInjectSteam={(game) => {
+              if (!game.standalone) return;
+              handleInjectSteam({
+                appName: game.name,
+                exePath: game.standalone.binary_path,
+                startDir: game.standalone.working_dir,
+                iconPath: game.icon,
+                launchOptions: game.standalone.launch_args.join(" "),
+                tags: game.tags,
+              });
+            }}
+            onImportManifest={handleImportManifest}
+            onAddStandalone={async (manifest) => {
+              const updated = await api.saveManifestEntry(manifest);
+              setLibrary(updated);
+              notify(`Added '${manifest.name}'.`, "success");
+            }}
+            onRemoveManifest={async (id) => {
+              const updated = await api.removeManifestEntry(id);
+              setLibrary(updated);
+              setLibraryFocus(0);
+              notify("Removed from library.", "info");
+            }}
+            onPickBinary={() =>
+              api.pickPath({
+                directory: false,
+                title: "Select Standalone Binary or AppImage",
+              })
+            }
+            onGoToLinuxSettings={() => {
+              setSettingsSection("system");
+              setActiveTab("settings");
+            }}
+          />
+        )}
+
+        {activeTab === "recompilers" && (
+          <RecompilersView
+            recompilers={cliRecompilers}
+            focusedIndex={recompilerFocus}
+            onFocusIndex={setRecompilerFocus}
+            selectedPlatform={selectedPlatform}
+            onSelectPlatform={setSelectedPlatform}
+            env={env}
+            config={config}
+            showAdvancedGlobal={Boolean(config?.show_advanced_settings)}
+            inputValuesByTool={toolInputs}
+            onUpdateInput={handleUpdateToolInput}
+            onRunRecompiler={handleRunRecompiler}
+            onAddCustomRecompiler={async (manifest) => {
+              const updated = await api.saveManifestEntry(manifest);
+              setLibrary(updated);
+              notify(`Added '${manifest.name}'.`, "success");
+            }}
+            onInjectCompiledOutput={(tool, binaryPath) =>
+              handleInjectSteam({
+                appName: `${tool.name} Game`,
+                exePath: binaryPath,
+                tags: [tool.platform, "Recomp"],
+              })
+            }
+            onPickPath={(kind, title) =>
+              api.pickPath({ directory: kind === "directory", title })
+            }
+          />
+        )}
+
+        {activeTab === "console" && (
+          <ConsoleView
+            currentJob={currentJob}
+            lastFinished={lastFinished}
+            logs={logs}
+            isRunning={isRunning}
+            onCancelJob={() => {
+              if (currentJob) api.cancelJob(currentJob.job_id);
+            }}
+            onClearLogs={() => setLogs([])}
+            onInjectOutputToSteam={(binaryPath, title) =>
+              handleInjectSteam({
+                appName: title,
+                exePath: binaryPath,
+                tags: ["Recomp"],
+              })
+            }
+          />
+        )}
+
+        {activeTab === "settings" && (
+          <SettingsView
+            section={settingsSection}
+            onSelectSection={setSettingsSection}
+            env={env}
+            mmap={mmap}
+            config={config}
+            steamProfiles={steamProfiles}
+            fixingMmap={fixingMmap}
+            onFixMmap={handleFixMmap}
+            onRefreshSystem={refreshSystem}
+            onUpdateConfig={handleUpdateConfig}
+          />
+        )}
+
+        {toast && (
+          <div
+            className={`fixed right-5 bottom-14 z-50 max-w-sm rounded-lg border px-3.5 py-2.5 text-xs font-medium shadow-lg ${
+              toast.tone === "success"
+                ? "border-emerald-300 bg-white text-emerald-800 dark:border-emerald-800 dark:bg-[#1a1d22] dark:text-emerald-300"
+                : toast.tone === "error"
+                ? "border-red-300 bg-white text-red-800 dark:border-red-800 dark:bg-[#1a1d22] dark:text-red-300"
+                : "border-neutral-300 bg-white text-neutral-800 dark:border-neutral-700 dark:bg-[#1a1d22] dark:text-neutral-200"
+            }`}
+          >
+            {toast.text}
+          </div>
+        )}
+      </main>
+
+      <ControllerFooter
+        gamepad={gamepad}
+        activeTab={activeTab}
+        hasActiveJob={isRunning}
+      />
+    </div>
+  );
+}

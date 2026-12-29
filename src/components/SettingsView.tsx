@@ -1,0 +1,619 @@
+import React, { useState } from "react";
+import {
+  Check,
+  Copy,
+  Gamepad2,
+  HardDrive,
+  Monitor,
+  Moon,
+  RefreshCw,
+  SlidersHorizontal,
+  Sun,
+  Wrench,
+} from "lucide-react";
+import type {
+  LauncherConfig,
+  MmapStatus,
+  SettingsSection,
+  SteamUserProfile,
+  SystemEnvironment,
+  ThemePreference,
+} from "../types";
+
+interface SettingsViewProps {
+  section: SettingsSection;
+  onSelectSection: (section: SettingsSection) => void;
+  env: SystemEnvironment | null;
+  mmap: MmapStatus | null;
+  config: LauncherConfig | null;
+  steamProfiles: SteamUserProfile[];
+  fixingMmap: boolean;
+  onFixMmap: () => void;
+  onRefreshSystem: () => void;
+  onUpdateConfig: (next: LauncherConfig) => Promise<void>;
+}
+
+function Switch({
+  checked,
+  onChange,
+  label,
+  description,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+  description?: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className="flex w-full items-center justify-between gap-4 py-3 text-left"
+    >
+      <div>
+        <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+          {label}
+        </div>
+        {description && (
+          <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+            {description}
+          </div>
+        )}
+      </div>
+      <span
+        className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition ${
+          checked
+            ? "bg-blue-600"
+            : "bg-neutral-300 dark:bg-neutral-700"
+        }`}
+      >
+        <span
+          className={`h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
+            checked ? "translate-x-4" : "translate-x-0"
+          }`}
+        />
+      </span>
+    </button>
+  );
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  section,
+  onSelectSection,
+  env,
+  mmap,
+  config,
+  steamProfiles,
+  fixingMmap,
+  onFixMmap,
+  onRefreshSystem,
+  onUpdateConfig,
+}) => {
+  const [copied, setCopied] = useState(false);
+  const showAdvanced = Boolean(config?.show_advanced_settings);
+
+  const navItems: Array<{
+    id: SettingsSection;
+    label: string;
+    icon: React.ReactNode;
+  }> = [
+    {
+      id: "general",
+      label: "General",
+      icon: <SlidersHorizontal className="h-4 w-4" />,
+    },
+    {
+      id: "steam",
+      label: "Steam",
+      icon: <Gamepad2 className="h-4 w-4" />,
+    },
+    {
+      id: "system",
+      label: "Linux System",
+      icon: <HardDrive className="h-4 w-4" />,
+    },
+    ...(showAdvanced
+      ? [
+          {
+            id: "advanced" as SettingsSection,
+            label: "Advanced",
+            icon: <Wrench className="h-4 w-4" />,
+          },
+        ]
+      : []),
+  ];
+
+  const effectiveSection: SettingsSection =
+    section === "advanced" && !showAdvanced ? "general" : section;
+
+  const handleCopyCommand = async () => {
+    if (!mmap?.recommended_command) return;
+    await navigator.clipboard.writeText(mmap.recommended_command).catch(() => {});
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  const setTheme = (theme: ThemePreference) => {
+    if (!config) return;
+    onUpdateConfig({ ...config, theme });
+  };
+
+  return (
+    <div className="grid h-full grid-cols-1 gap-6 overflow-hidden lg:grid-cols-12">
+      {/* Settings Sidebar */}
+      <aside className="flex flex-col justify-between rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-[#16181d] lg:col-span-3">
+        <nav className="space-y-1">
+          {navItems.map((item) => {
+            const active = effectiveSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectSection(item.id)}
+                className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition ${
+                  active
+                    ? "bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900"
+                    : "text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
+                }`}
+              >
+                {item.icon}
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {config && (
+          <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showAdvanced}
+              onClick={() => {
+                const next = !showAdvanced;
+                onUpdateConfig({ ...config, show_advanced_settings: next });
+                if (!next && section === "advanced") {
+                  onSelectSection("general");
+                }
+              }}
+              className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800"
+            >
+              <span>Show advanced settings</span>
+              <span
+                className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 transition ${
+                  showAdvanced
+                    ? "bg-blue-600"
+                    : "bg-neutral-300 dark:bg-neutral-700"
+                }`}
+              >
+                <span
+                  className={`h-3 w-3 rounded-full bg-white transition-transform ${
+                    showAdvanced ? "translate-x-3" : "translate-x-0"
+                  }`}
+                />
+              </span>
+            </button>
+          </div>
+        )}
+      </aside>
+
+      {/* Active Settings Pane */}
+      <div className="bp-scroll overflow-y-auto rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-[#16181d] lg:col-span-9">
+        {effectiveSection === "general" && config && (
+          <div className="max-w-2xl space-y-6">
+            <div>
+              <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                General
+              </h2>
+              <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                Appearance, display behavior, and library storage locations.
+              </p>
+            </div>
+
+            {/* Theme Selector */}
+            <div className="space-y-2 border-t border-neutral-200 pt-5 dark:border-neutral-800">
+              <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                Appearance
+              </div>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                Choose a clean light or dark interface, or follow your desktop environment.
+              </p>
+              <div className="mt-2 inline-grid grid-cols-3 gap-1 rounded-lg border border-neutral-200 bg-neutral-100 p-1 dark:border-neutral-800 dark:bg-neutral-900">
+                {(
+                  [
+                    { id: "light", label: "Light", icon: <Sun className="h-3.5 w-3.5" /> },
+                    { id: "dark", label: "Dark", icon: <Moon className="h-3.5 w-3.5" /> },
+                    {
+                      id: "system",
+                      label: "System",
+                      icon: <Monitor className="h-3.5 w-3.5" />,
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const active = config.theme === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setTheme(opt.id)}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-medium transition ${
+                        active
+                          ? "bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-100"
+                          : "text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200"
+                      }`}
+                    >
+                      {opt.icon}
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="divide-y divide-neutral-200 border-t border-neutral-200 pt-2 dark:divide-neutral-800 dark:border-neutral-800">
+              <Switch
+                checked={config.big_picture_fullscreen}
+                onChange={(next) =>
+                  onUpdateConfig({ ...config, big_picture_fullscreen: next })
+                }
+                label="Launch in fullscreen"
+                description="Start directly in fullscreen mode for handhelds and TV displays."
+              />
+            </div>
+
+            <div className="space-y-4 border-t border-neutral-200 pt-5 dark:border-neutral-800">
+              <div>
+                <label
+                  htmlFor="settings-default-out"
+                  className="mb-1 block text-xs font-medium text-neutral-700 dark:text-neutral-300"
+                >
+                  Default compiled output folder
+                </label>
+                <input
+                  id="settings-default-out"
+                  value={config.default_output_dir}
+                  onChange={(e) =>
+                    onUpdateConfig({
+                      ...config,
+                      default_output_dir: e.target.value,
+                    })
+                  }
+                  className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 font-mono text-xs text-neutral-900 focus:border-blue-600 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="settings-lib-dir"
+                  className="mb-1 block text-xs font-medium text-neutral-700 dark:text-neutral-300"
+                >
+                  Library scan directory (recomplauncher.json)
+                </label>
+                <input
+                  id="settings-lib-dir"
+                  value={config.library_dirs[0] ?? ""}
+                  onChange={(e) =>
+                    onUpdateConfig({
+                      ...config,
+                      library_dirs: e.target.value.trim()
+                        ? [e.target.value]
+                        : [],
+                    })
+                  }
+                  className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 font-mono text-xs text-neutral-900 focus:border-blue-600 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {effectiveSection === "steam" && config && (
+          <div className="max-w-2xl space-y-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                  Steam Gaming Mode
+                </h2>
+                <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                  Choose which Steam account receives non-Steam shortcuts via shortcuts.vdf.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onRefreshSystem}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Rescan
+              </button>
+            </div>
+
+            <div className="space-y-2.5 border-t border-neutral-200 pt-5 dark:border-neutral-800">
+              <div className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                Detected Steam accounts
+              </div>
+              {steamProfiles.length > 0 ? (
+                <div className="space-y-2">
+                  {steamProfiles.map((profile) => {
+                    const selected =
+                      config.preferred_steam_user_id === profile.user_id ||
+                      (!config.preferred_steam_user_id &&
+                        steamProfiles[0]?.user_id === profile.user_id);
+                    return (
+                      <button
+                        key={profile.user_id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateConfig({
+                            ...config,
+                            preferred_steam_user_id: profile.user_id,
+                          })
+                        }
+                        className={`flex w-full items-center justify-between rounded-lg border px-4 py-3 text-left transition ${
+                          selected
+                            ? "border-blue-600 bg-blue-50/60 dark:border-blue-500 dark:bg-blue-950/20"
+                            : "border-neutral-200 bg-white hover:border-neutral-300 dark:border-neutral-800 dark:bg-neutral-900/50 dark:hover:border-neutral-700"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                            Account {profile.user_id}
+                          </div>
+                          <div className="mt-0.5 truncate font-mono text-xs text-neutral-500 dark:text-neutral-400">
+                            {profile.shortcuts_vdf_path}
+                          </div>
+                        </div>
+                        {selected && (
+                          <Check className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="rounded-lg border border-dashed border-neutral-300 p-4 text-xs text-neutral-500 dark:border-neutral-700 dark:text-neutral-400">
+                  No Steam userdata directory was found automatically. Enable Advanced settings to set a custom path.
+                </div>
+              )}
+
+              <p className="pt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                A backup copy (<code className="font-mono">shortcuts.vdf.bak</code>) is saved automatically before updating. Restart Steam or return to Gaming Mode after adding a title.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {effectiveSection === "system" && (
+          <div className="max-w-2xl space-y-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                  Linux System
+                </h2>
+                <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                  Host operating system environment and kernel memory compatibility.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onRefreshSystem}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Recheck
+              </button>
+            </div>
+
+            {/* Host Summary */}
+            <div className="grid grid-cols-1 gap-3 border-t border-neutral-200 pt-5 sm:grid-cols-2 dark:border-neutral-800">
+              <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-900/60">
+                <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                  Distribution
+                </div>
+                <div className="mt-1 text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                  {env?.distro_name || "Linux"}
+                </div>
+                <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                  {env?.is_immutable
+                    ? "Immutable OS — builds use Distrobox automatically"
+                    : "Standard Linux host"}
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-900/60">
+                <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                  Compilation Runner
+                </div>
+                <div className="mt-1 text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                  {env?.is_immutable || config?.force_distrobox
+                    ? `Distrobox (${config?.distrobox_container || "recomp-dev"})`
+                    : "Native host toolchain"}
+                </div>
+                <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                  {env?.has_distrobox
+                    ? `${env.distrobox_containers.length} container${
+                        env.distrobox_containers.length === 1 ? "" : "s"
+                      } available`
+                    : "Distrobox not detected"}
+                </div>
+              </div>
+            </div>
+
+            {/* Kernel vm.mmap_min_addr Section */}
+            <div className="space-y-4 rounded-xl border border-neutral-200 p-5 dark:border-neutral-800">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                    Low-Address Memory Mapping (vm.mmap_min_addr)
+                  </h3>
+                  <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                    {mmap?.status_message ||
+                      "Required by Switch, PS3, PS4, and Xbox 360 recompilations that map low virtual addresses."}
+                  </p>
+                </div>
+                <span
+                  className={`rounded-md px-2.5 py-1 font-mono text-xs font-semibold ${
+                    mmap?.is_zero
+                      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                      : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                  }`}
+                >
+                  {mmap?.current_value !== null && mmap?.current_value !== undefined
+                    ? `Current: ${mmap.current_value}`
+                    : "Unavailable"}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-neutral-200 pt-4 dark:border-neutral-800">
+                <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                  Persistence:{" "}
+                  <span className="font-medium text-neutral-800 dark:text-neutral-200">
+                    {mmap?.persisted
+                      ? "Persisted in /etc/sysctl.d/"
+                      : "Not persisted"}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={fixingMmap}
+                  onClick={onFixMmap}
+                  className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-blue-700 disabled:opacity-60"
+                >
+                  {fixingMmap
+                    ? "Applying via PolicyKit..."
+                    : mmap?.is_zero && mmap?.persisted
+                    ? "Re-apply vm.mmap_min_addr = 0"
+                    : "Enable & Persist vm.mmap_min_addr = 0"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {effectiveSection === "advanced" && showAdvanced && config && (
+          <div className="max-w-2xl space-y-6">
+            <div>
+              <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                Advanced
+              </h2>
+              <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                Distrobox container overrides, manual sysctl commands, and custom Steam paths.
+              </p>
+            </div>
+
+            {/* Distrobox Container Controls */}
+            <div className="space-y-4 border-t border-neutral-200 pt-5 dark:border-neutral-800">
+              <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                Distrobox Compilation Container
+              </h3>
+
+              <div className="flex gap-2">
+                <input
+                  id="adv-distrobox-name"
+                  aria-label="Distrobox container name"
+                  value={config.distrobox_container}
+                  onChange={(e) =>
+                    onUpdateConfig({
+                      ...config,
+                      distrobox_container: e.target.value,
+                    })
+                  }
+                  placeholder="recomp-dev"
+                  className="flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 font-mono text-xs text-neutral-900 focus:border-blue-600 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                />
+                {env && env.distrobox_containers.length > 0 && (
+                  <select
+                    aria-label="Select detected Distrobox container"
+                    value={config.distrobox_container}
+                    onChange={(e) =>
+                      onUpdateConfig({
+                        ...config,
+                        distrobox_container: e.target.value,
+                      })
+                    }
+                    className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 focus:border-blue-600 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                  >
+                    {env.distrobox_containers.map((c) => (
+                      <option key={c.id} value={c.name}>
+                        {c.name} ({c.status})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <Switch
+                checked={config.force_distrobox}
+                onChange={(next) =>
+                  onUpdateConfig({ ...config, force_distrobox: next })
+                }
+                label="Always delegate CLI recompilers to Distrobox"
+                description="Use Distrobox even on traditional mutable Linux distributions."
+              />
+
+              {env && env.immutable_reasons.length > 0 && (
+                <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900/60 dark:text-neutral-400">
+                  <div className="mb-1 font-medium text-neutral-800 dark:text-neutral-200">
+                    Immutability detection signals
+                  </div>
+                  <ul className="list-disc space-y-0.5 pl-4">
+                    {env.immutable_reasons.map((r, i) => (
+                      <li key={i}>{r}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+
+            {/* Manual Sysctl Command */}
+            {mmap?.recommended_command && (
+              <div className="space-y-2 border-t border-neutral-200 pt-5 dark:border-neutral-800">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                    Manual sysctl Persistence Command
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={handleCopyCommand}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    {copied ? "Copied" : "Copy"}
+                  </button>
+                </div>
+                <pre className="whitespace-pre-wrap break-all rounded-lg border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs text-neutral-800 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200">
+                  {mmap.recommended_command}
+                </pre>
+              </div>
+            )}
+
+            {/* Custom Steam Userdata Path */}
+            <div className="space-y-2 border-t border-neutral-200 pt-5 dark:border-neutral-800">
+              <label
+                htmlFor="adv-steam-dir"
+                className="block text-sm font-semibold text-neutral-900 dark:text-neutral-100"
+              >
+                Custom Steam userdata Directory Override
+              </label>
+              <input
+                id="adv-steam-dir"
+                value={config.steam_userdata_dir ?? ""}
+                onChange={(e) =>
+                  onUpdateConfig({
+                    ...config,
+                    steam_userdata_dir: e.target.value.trim() || null,
+                  })
+                }
+                placeholder="~/.local/share/Steam/userdata"
+                className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 font-mono text-xs text-neutral-900 focus:border-blue-600 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

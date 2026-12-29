@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "id": "switch2recomp",
+  "name": "Switch2RECOMP",
+  "game_title": "Nintendo Switch Static Recompiler",
+  "platform": "Switch",
+  "version": "0.4.0",
+  "description": "Generic CLI static recompiler converting Switch ExeFS + RomFS dumps into native Linux executables.",
+  "author": "Switch2RECOMP Community",
+  "repo_url": "https://github.com/switch2recomp/Switch2RECOMP",
+  "mode": "cli_recompiler",
+  "requires_mmap_min_addr_zero": true,
+  "tags": ["Switch", "CLI Recompiler", "Python"],
+  "recompiler": {
+    "command": "python3",
+    "args_template": [
+      "switchrecomp.py",
+      "{exefs_romfs_dir}",
+      "-o",
+      "{output_dir}",
+      "{extra_args}"
+    ],
+    "working_dir": "~/recomp-tools/Switch2RECOMP",
+    "expected_output_binary": "{output_dir}/game_recomp",
+    "prefer_distrobox": true,
+    "inputs": [
+      {
+        "key": "exefs_romfs_dir",
+        "label": "ExeFS / RomFS Dump Directory",
+        "kind": "directory",
+        "placeholder": "/home/deck/Games/SwitchDumps/MyGame",
+        "default_value": "",
+        "required": true,
+        "help_text": "Directory containing dumped exefs/ and romfs/ subdirectories."
+      },
+      {
+        "key": "output_dir",
+        "label": "Output Directory",
+        "kind": "directory",
+        "placeholder": "~/.local/share/hand-compiled/compiled/my-game",
+        "default_value": "~/.local/share/hand-compiled/compiled/switch-recomp-out",
+        "required": true,
+        "help_text": "Destination folder for generated sources and compiled binary."
+      },
+      {
+        "key": "extra_args",
+        "label": "Extra CLI Flags (Optional)",
+        "kind": "text",
+        "placeholder": "--jobs 8 --optimize",
+        "default_value": "",
+        "required": false
+      }
+    ]
+  }
+}
