@@ -637,6 +637,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 font-mono text-xs text-neutral-900 focus:border-blue-600 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
               />
             </div>
+
+            {/* Remote Recompiler Catalog URL */}
+            <div className="space-y-2 border-t border-neutral-200 pt-5 dark:border-neutral-800">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="adv-catalog-url"
+                  className="block text-sm font-semibold text-neutral-900 dark:text-neutral-100"
+                >
+                  Recompiler Catalog URL
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateConfig({
+                      ...config,
+                      catalog_url:
+                        "https://raw.githubusercontent.com/no5tyle/hand-compiled-catalog/main/catalog.json",
+                    })
+                  }
+                  className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                >
+                  Reset default
+                </button>
+              </div>
+              <input
+                id="adv-catalog-url"
+                value={config.catalog_url}
+                onChange={(e) =>
+                  onUpdateConfig({
+                    ...config,
+                    catalog_url: e.target.value,
+                  })
+                }
+                className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 font-mono text-xs text-neutral-900 focus:border-blue-600 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+              />
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                Points to a community or forked <code className="font-mono">catalog.json</code> registry. Cached locally for offline use.
+              </p>
+            </div>
           </div>
         )}
       </div>

@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
   ArtworkFetchResult,
+  CatalogSyncResult,
   JobFinishedEvent,
   JobLogEvent,
   JobStartedEvent,
@@ -46,6 +47,8 @@ let mockConfig: LauncherConfig = {
   steam_userdata_dir: null,
   preferred_steam_user_id: "102938475",
   steamgriddb_api_key: null,
+  catalog_url:
+    "https://raw.githubusercontent.com/no5tyle/hand-compiled-catalog/main/catalog.json",
   big_picture_fullscreen: false,
 };
 
@@ -628,6 +631,18 @@ export const api = {
   async getLibrary(): Promise<RecompManifest[]> {
     if (!isTauriRuntime()) return [...mockLibrary];
     return invoke<RecompManifest[]>("get_library");
+  },
+
+  async syncRecompilerCatalog(): Promise<CatalogSyncResult> {
+    if (!isTauriRuntime()) {
+      return {
+        source_url: mockConfig.catalog_url,
+        recompiler_count: mockLibrary.filter((m) => m.mode === "cli_recompiler")
+          .length,
+        updated_library: [...mockLibrary],
+      };
+    }
+    return invoke<CatalogSyncResult>("sync_recompiler_catalog");
   },
 
   async getToolStatuses(): Promise<Record<string, ToolInstallStatus>> {

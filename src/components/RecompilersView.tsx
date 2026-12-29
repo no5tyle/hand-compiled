@@ -31,6 +31,8 @@ interface RecompilersViewProps {
   onUpdateInput: (toolId: string, key: string, value: string) => void;
   onRunRecompiler: (tool: RecompManifest) => void;
   onInstallTool: (tool: RecompManifest) => void;
+  syncingCatalog: boolean;
+  onSyncCatalog: () => void;
   onAddCustomRecompiler: (manifest: RecompManifest) => Promise<void>;
   onInjectCompiledOutput: (tool: RecompManifest, expectedBinary: string) => void;
   onPickPath: (kind: "directory" | "file", title: string) => Promise<string | null>;
@@ -63,6 +65,8 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
   onUpdateInput,
   onRunRecompiler,
   onInstallTool,
+  syncingCatalog,
+  onSyncCatalog,
   onAddCustomRecompiler,
   onInjectCompiledOutput,
   onPickPath,
@@ -256,14 +260,29 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowNewToolModal(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-[#16181d] dark:text-neutral-200 dark:hover:bg-neutral-800"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Add Custom Tool
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={syncingCatalog}
+            onClick={onSyncCatalog}
+            title="Fetch latest community recompilers from hand-compiled-catalog"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:bg-[#16181d] dark:text-neutral-200 dark:hover:bg-neutral-800"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${syncingCatalog ? "animate-spin" : ""}`}
+            />
+            {syncingCatalog ? "Syncing..." : "Refresh Catalog"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowNewToolModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-[#16181d] dark:text-neutral-200 dark:hover:bg-neutral-800"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Custom Tool
+          </button>
+        </div>
       </div>
 
       {/* Master-Detail Workspace */}

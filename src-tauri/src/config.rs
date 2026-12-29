@@ -37,6 +37,8 @@ pub struct LauncherConfig {
     pub preferred_steam_user_id: Option<String>,
     /// Optional SteamGridDB API key for fetching cover/hero/logo artwork
     pub steamgriddb_api_key: Option<String>,
+    /// Remote catalog.json URL (defaults to official hand-compiled-catalog on GitHub)
+    pub catalog_url: String,
     /// Start in fullscreen Big Picture mode
     pub big_picture_fullscreen: bool,
 }
@@ -57,6 +59,7 @@ impl Default for LauncherConfig {
             steam_userdata_dir: None,
             preferred_steam_user_id: None,
             steamgriddb_api_key: None,
+            catalog_url: crate::catalog::DEFAULT_CATALOG_URL.to_string(),
             big_picture_fullscreen: false,
         }
     }

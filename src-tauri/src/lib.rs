@@ -1,3 +1,4 @@
+pub mod catalog;
 pub mod config;
 pub mod distro;
 pub mod installer;
@@ -13,6 +14,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, State};
 use tokio::sync::Mutex;
 
+use crate::catalog::{sync_remote_catalog, CatalogSyncResult};
 use crate::config::{load_config, save_config, LauncherConfig};
 use crate::distro::{detect_environment, SystemEnvironment};
 use crate::installer::{check_all_tools_status, install_or_update_tool, ToolInstallStatus};
@@ -60,6 +62,14 @@ async fn get_system_environment(
 async fn get_library(state: State<'_, AppState>) -> Result<Vec<RecompManifest>, String> {
     let cfg = state.config.lock().await.clone();
     Ok(load_library(&cfg.library_dirs))
+}
+
+#[tauri::command]
+async fn sync_recompiler_catalog(
+    state: State<'_, AppState>,
+) -> Result<CatalogSyncResult, String> {
+    let cfg = state.config.lock().await.clone();
+    sync_remote_catalog(&cfg.catalog_url, &cfg.library_dirs).await
 }
 
 #[tauri::command]
@@ -310,6 +320,7 @@ pub fn run() {
             update_config,
             get_system_environment,
             get_library,
+            sync_recompiler_catalog,
             get_tool_statuses,
             install_recompiler_tool,
             import_manifest_file,

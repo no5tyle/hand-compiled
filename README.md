@@ -9,10 +9,9 @@ A Tauri 2 (Rust + React/TypeScript + Tailwind CSS) desktop & handheld launcher b
    - `LB / RB` switches views (`Library`, `Recompilers`, `Build Console`, `System`), `A` launches/confirms, `X` injects into Steam Gaming Mode (`shortcuts.vdf`), `Y` jumps to System Preflight, and `Start` toggles fullscreen.
    - Keyboard navigation (`Arrows`/`WASD`, `Enter`, `Q`/`E`, `X`, `Y`, `F11`) mirrors gamepad bindings seamlessly.
 
-2. **Standalone Game Recomps (`recomplauncher.json`) & Generic CLI Recompilers**
+2. **Standalone Game Recomps (`recomplauncher.json`) & Community Recompiler Catalog**
    - Auto-scans configured library directories for `**/recomplauncher.json` manifests and supports one-click JSON import.
-   - Ships with **Switch2RECOMP** pre-configured (`python3 switchrecomp.py <exefs_romfs_dir> -o <output>`) alongside **XenonRecomp CLI** and a modal to register any custom CLI recompiler with `{placeholder}` arguments.
-   - See example manifests in `manifests/examples/`.
+   - Syncs community CLI recompiler definitions (Switch, PSP, PS1–PS4, N64, GameCube/Wii, Xbox 360) from [no5tyle/hand-compiled-catalog](https://github.com/no5tyle/hand-compiled-catalog) with local caching and a bundled offline fallback. Open a PR in the catalog repo to add or update recompilers without waiting for a launcher release.
 
 3. **Immutable Distro Detection & Distrobox Runner**
    - Inspects `/etc/os-release`, `/run/ostree-booted`, `/etc/steamos-release`, `rpm-ostree`, `steamos-readonly`, and `/proc/mounts` to detect immutable Linux distributions (Bazzite, SteamOS, Fedora Silverblue/Kinoite, ChimeraOS, NixOS).

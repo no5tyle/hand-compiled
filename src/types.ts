@@ -85,6 +85,7 @@ export interface LauncherConfig {
   steam_userdata_dir?: string | null;
   preferred_steam_user_id?: string | null;
   steamgriddb_api_key?: string | null;
+  catalog_url: string;
   big_picture_fullscreen: boolean;
 }
 
@@ -163,6 +164,12 @@ export interface ArtworkFetchResult {
   local_logo_path?: string | null;
   local_icon_path?: string | null;
   steam_grid_files_written: string[];
+}
+
+export interface CatalogSyncResult {
+  source_url: string;
+  recompiler_count: number;
+  updated_library: RecompManifest[];
 }
 
 export interface JobStartedEvent {

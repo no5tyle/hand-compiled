@@ -59,6 +59,7 @@ export default function App() {
   const [fetchingArtworkId, setFetchingArtworkId] = useState<string | null>(
     null
   );
+  const [syncingCatalog, setSyncingCatalog] = useState<boolean>(false);
   const [resolvedDark, setResolvedDark] = useState<boolean>(false);
 
   const [libraryFocus, setLibraryFocus] = useState(0);
@@ -256,6 +257,24 @@ export default function App() {
     },
     [notify]
   );
+
+  const handleSyncCatalog = useCallback(async () => {
+    setSyncingCatalog(true);
+    try {
+      const res = await api.syncRecompilerCatalog();
+      setLibrary(res.updated_library);
+      const statuses = await api.getToolStatuses();
+      setToolStatuses(statuses);
+      notify(
+        `Synced ${res.recompiler_count} recompilers from catalog.`,
+        "success"
+      );
+    } catch (err) {
+      notify(String(err), "error");
+    } finally {
+      setSyncingCatalog(false);
+    }
+  }, [notify]);
 
   const handleFetchArtwork = useCallback(
     async (game: RecompManifest) => {
@@ -610,6 +629,8 @@ export default function App() {
             onUpdateInput={handleUpdateToolInput}
             onRunRecompiler={handleRunRecompiler}
             onInstallTool={handleInstallTool}
+            syncingCatalog={syncingCatalog}
+            onSyncCatalog={handleSyncCatalog}
             onAddCustomRecompiler={async (manifest) => {
               const updated = await api.saveManifestEntry(manifest);
               setLibrary(updated);
