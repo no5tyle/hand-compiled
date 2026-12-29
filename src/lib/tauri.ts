@@ -5,6 +5,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type {
   ArtworkFetchResult,
   CatalogSyncResult,
+  GamePortRecipe,
   JobFinishedEvent,
   JobLogEvent,
   JobStartedEvent,
@@ -580,6 +581,117 @@ const mockListeners: MockListeners = {
 
 const mockInstalledTools = new Set<string>(["switch2recomp"]);
 
+const mockPorts: GamePortRecipe[] = [
+  {
+    schema_version: 1,
+    id: "zelda64-recompiled",
+    name: "Zelda 64: Recompiled",
+    game_title: "The Legend of Zelda: Majora's Mask",
+    platform: "N64",
+    author: "Zelda64Recomp",
+    description:
+      "Static recompilation of Majora's Mask using N64Recomp and RT64 with native widescreen, high framerate, dual-analog camera, and mod support.",
+    repo_url: "https://github.com/Zelda64Recomp/Zelda64Recomp",
+    requires_mmap_min_addr_zero: false,
+    tags: ["N64", "Recomp", "Vulkan"],
+    asset_prompt: {
+      label: "Majora's Mask US 1.0 ROM (.z64) — Optional",
+      kind: "file",
+      extensions: ["z64", "n64", "v64"],
+      required: false,
+      help_text:
+        "Select your legally dumped US 1.0 ROM now or via Zelda 64: Recompiled's first-run prompt.",
+    },
+    install: {
+      strategy: "github_release",
+      asset_pattern: "Linux-X64\\.zip$",
+      binary_hint: "Zelda64Recompiled",
+      build_steps: [],
+      launch_args: [],
+    },
+  },
+  {
+    schema_version: 1,
+    id: "banjo-recompiled",
+    name: "Banjo: Recompiled",
+    game_title: "Banjo-Kazooie",
+    platform: "N64",
+    author: "BanjoRecomp",
+    description:
+      "Static recompilation of Banjo-Kazooie with RT64 Vulkan rendering, native widescreen, high framerate, and Steam Deck controller support.",
+    repo_url: "https://github.com/BanjoRecomp/BanjoRecomp",
+    requires_mmap_min_addr_zero: false,
+    tags: ["N64", "Recomp", "Vulkan"],
+    asset_prompt: {
+      label: "Banjo-Kazooie US 1.0 ROM (.z64) — Optional",
+      kind: "file",
+      extensions: ["z64", "n64", "v64"],
+      required: false,
+      help_text: "Supply your legally dumped ROM now or on first launch.",
+    },
+    install: {
+      strategy: "github_release",
+      asset_pattern: "Linux-X64\\.tar\\.gz$",
+      binary_hint: "BanjoRecompiled",
+      build_steps: [],
+      launch_args: [],
+    },
+  },
+  {
+    schema_version: 1,
+    id: "unleashed-recompiled",
+    name: "Unleashed Recompiled",
+    game_title: "Sonic Unleashed",
+    platform: "Xbox 360",
+    author: "hedge-dev",
+    description:
+      "Xbox 360 static recompilation of Sonic Unleashed built with XenonRecomp & XenosRecomp. Distributed officially on Linux as a Flatpak bundle.",
+    repo_url: "https://github.com/hedge-dev/UnleashedRecomp",
+    requires_mmap_min_addr_zero: true,
+    tags: ["Xbox 360", "Recomp", "Flatpak"],
+    asset_prompt: {
+      label: "Xbox 360 Game Dump Directory — Optional",
+      kind: "directory",
+      extensions: [],
+      required: false,
+      help_text: "Unleashed Recompiled includes an interactive first-run setup wizard.",
+    },
+    install: {
+      strategy: "github_release_flatpak",
+      asset_pattern: "Flatpak\\.zip$",
+      flatpak_app_id: "io.github.hedge_dev.unleashedrecomp",
+      build_steps: [],
+      launch_args: [],
+    },
+  },
+  {
+    schema_version: 1,
+    id: "ship-of-harkinian",
+    name: "Ship of Harkinian",
+    game_title: "The Legend of Zelda: Ocarina of Time",
+    platform: "N64",
+    author: "HarbourMasters",
+    description:
+      "Native Linux AppImage port of Ocarina of Time with widescreen, 60+ FPS, gyro/dual-analog camera, and HD textures.",
+    repo_url: "https://github.com/HarbourMasters/Shipwright",
+    requires_mmap_min_addr_zero: false,
+    tags: ["N64", "Port", "AppImage"],
+    asset_prompt: {
+      label: "Ocarina of Time ROM (.z64) — Optional",
+      kind: "file",
+      extensions: ["z64", "n64", "v64"],
+      required: false,
+    },
+    install: {
+      strategy: "github_release",
+      asset_pattern: "\\.appimage$",
+      binary_hint: "soh.appimage",
+      build_steps: [],
+      launch_args: [],
+    },
+  },
+];
+
 export const api = {
   async getConfig(): Promise<LauncherConfig> {
     if (!isTauriRuntime()) return { ...mockConfig };
@@ -639,10 +751,65 @@ export const api = {
         source_url: mockConfig.catalog_url,
         recompiler_count: mockLibrary.filter((m) => m.mode === "cli_recompiler")
           .length,
+        port_count: mockPorts.length,
         updated_library: [...mockLibrary],
+        updated_ports: [...mockPorts],
       };
     }
     return invoke<CatalogSyncResult>("sync_recompiler_catalog");
+  },
+
+  async getGamePorts(): Promise<GamePortRecipe[]> {
+    if (!isTauriRuntime()) return [...mockPorts];
+    return invoke<GamePortRecipe[]>("get_game_ports");
+  },
+
+  async installPortRecipe(
+    portId: string,
+    userAssetPath?: string | null
+  ): Promise<string> {
+    if (!isTauriRuntime()) {
+      const recipe = mockPorts.find((p) => p.id === portId);
+      const jobId = `port-${Date.now()}`;
+      mockListeners.started.forEach((cb) =>
+        cb({
+          job_id: jobId,
+          manifest_id: portId,
+          title: `Install Port: ${recipe?.name ?? portId}`,
+          command_preview: `${recipe?.repo_url ?? ""} (github_release)`,
+          via_distrobox: false,
+          container: null,
+          started_at: new Date().toISOString(),
+        })
+      );
+      setTimeout(() => {
+        mockListeners.log.forEach((cb) =>
+          cb({
+            job_id: jobId,
+            stream: "stdout",
+            line: `Downloaded latest Linux release for ${recipe?.name ?? portId} (web preview).`,
+            timestamp: new Date().toISOString(),
+          })
+        );
+        mockListeners.finished.forEach((cb) =>
+          cb({
+            job_id: jobId,
+            manifest_id: portId,
+            exit_code: 0,
+            success: true,
+            cancelled: false,
+            duration_ms: 900,
+            output_binary: `~/.local/share/hand-compiled/recomps/${portId}/${recipe?.install.binary_hint ?? portId}`,
+            registered_manifest: null,
+          })
+        );
+      }, 450);
+      return jobId;
+    }
+    return invoke<string>("install_port_recipe", {
+      portId,
+      userAssetPath: userAssetPath ?? null,
+    });
   },
 
   async getToolStatuses(): Promise<Record<string, ToolInstallStatus>> {

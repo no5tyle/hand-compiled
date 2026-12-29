@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Cpu,
+  Download,
   Gamepad2,
   Maximize2,
   Moon,
@@ -12,11 +13,13 @@ import { api } from "./lib/tauri";
 import { useGamepad, type GamepadAction } from "./hooks/useGamepad";
 import { ControllerFooter } from "./components/ControllerFooter";
 import { LibraryView } from "./components/LibraryView";
+import { PortsView } from "./components/PortsView";
 import { RecompilersView } from "./components/RecompilersView";
 import { ConsoleView } from "./components/ConsoleView";
 import { SettingsView } from "./components/SettingsView";
 import type {
   ActiveTab,
+  GamePortRecipe,
   JobFinishedEvent,
   JobLogEvent,
   JobStartedEvent,
@@ -31,6 +34,7 @@ import type {
 
 const TABS: Array<{ id: ActiveTab; label: string; icon: React.ReactNode }> = [
   { id: "library", label: "Library", icon: <Gamepad2 className="h-4 w-4" /> },
+  { id: "ports", label: "Ports", icon: <Download className="h-4 w-4" /> },
   { id: "recompilers", label: "Recompilers", icon: <Cpu className="h-4 w-4" /> },
   { id: "console", label: "Console", icon: <Terminal className="h-4 w-4" /> },
   { id: "settings", label: "Settings", icon: <Settings className="h-4 w-4" /> },
@@ -47,11 +51,13 @@ export default function App() {
   const [settingsSection, setSettingsSection] =
     useState<SettingsSection>("general");
   const [selectedPlatform, setSelectedPlatform] = useState<string>("All");
+  const [selectedPortPlatform, setSelectedPortPlatform] = useState<string>("All");
 
   const [config, setConfig] = useState<LauncherConfig | null>(null);
   const [env, setEnv] = useState<SystemEnvironment | null>(null);
   const [mmap, setMmap] = useState<MmapStatus | null>(null);
   const [library, setLibrary] = useState<RecompManifest[]>([]);
+  const [ports, setPorts] = useState<GamePortRecipe[]>([]);
   const [toolStatuses, setToolStatuses] = useState<
     Record<string, ToolInstallStatus>
   >({});
@@ -63,6 +69,7 @@ export default function App() {
   const [resolvedDark, setResolvedDark] = useState<boolean>(false);
 
   const [libraryFocus, setLibraryFocus] = useState(0);
+  const [portFocus, setPortFocus] = useState(0);
   const [recompilerFocus, setRecompilerFocus] = useState(0);
 
   const [toolInputs, setToolInputs] = useState<
@@ -119,19 +126,30 @@ export default function App() {
     [cliRecompilers, selectedPlatform]
   );
 
+  const filteredPorts = useMemo(
+    () =>
+      selectedPortPlatform === "All"
+        ? ports
+        : ports.filter((p) => p.platform === selectedPortPlatform),
+    [ports, selectedPortPlatform]
+  );
+
   const refreshSystem = useCallback(async () => {
-    const [cfg, sysEnv, mmapRes, lib, statuses, profiles] = await Promise.all([
-      api.getConfig(),
-      api.getSystemEnvironment(),
-      api.getMmapStatus(),
-      api.getLibrary(),
-      api.getToolStatuses(),
-      api.getSteamProfiles(),
-    ]);
+    const [cfg, sysEnv, mmapRes, lib, portList, statuses, profiles] =
+      await Promise.all([
+        api.getConfig(),
+        api.getSystemEnvironment(),
+        api.getMmapStatus(),
+        api.getLibrary(),
+        api.getGamePorts(),
+        api.getToolStatuses(),
+        api.getSteamProfiles(),
+      ]);
     setConfig(cfg);
     setEnv(sysEnv);
     setMmap(mmapRes);
     setLibrary(lib);
+    setPorts(portList);
     setToolStatuses(statuses);
     setSteamProfiles(profiles);
   }, []);
@@ -263,10 +281,11 @@ export default function App() {
     try {
       const res = await api.syncRecompilerCatalog();
       setLibrary(res.updated_library);
+      setPorts(res.updated_ports);
       const statuses = await api.getToolStatuses();
       setToolStatuses(statuses);
       notify(
-        `Synced ${res.recompiler_count} recompilers from catalog.`,
+        `Synced ${res.recompiler_count} recompilers and ${res.port_count} game ports from catalog.`,
         "success"
       );
     } catch (err) {
@@ -275,6 +294,19 @@ export default function App() {
       setSyncingCatalog(false);
     }
   }, [notify]);
+
+  const handleInstallPort = useCallback(
+    async (recipe: GamePortRecipe, userAssetPath?: string) => {
+      try {
+        await api.installPortRecipe(recipe.id, userAssetPath);
+        setActiveTab("console");
+        notify(`Installing ${recipe.name}...`, "info");
+      } catch (err) {
+        notify(String(err), "error");
+      }
+    },
+    [notify]
+  );
 
   const handleFetchArtwork = useCallback(
     async (game: RecompManifest) => {
@@ -414,6 +446,17 @@ export default function App() {
             });
           }
         }
+      } else if (activeTab === "ports") {
+        const count = filteredPorts.length;
+        if (count === 0) return;
+        if (action === "DOWN" || action === "RIGHT") {
+          setPortFocus((i) => (i + 1) % count);
+        } else if (action === "UP" || action === "LEFT") {
+          setPortFocus((i) => (i - 1 + count) % count);
+        } else if (action === "CONFIRM") {
+          const port = filteredPorts[portFocus];
+          if (port) handleInstallPort(port);
+        }
       } else if (activeTab === "recompilers") {
         const count = filteredRecompilers.length;
         if (count === 0) return;
@@ -474,6 +517,8 @@ export default function App() {
       activeTab,
       standaloneGames,
       libraryFocus,
+      filteredPorts,
+      portFocus,
       filteredRecompilers,
       recompilerFocus,
       toolInputs,
@@ -483,6 +528,7 @@ export default function App() {
       config?.show_advanced_settings,
       settingsSection,
       handleLaunchGame,
+      handleInstallPort,
       handleRunRecompiler,
       handleInjectSteam,
     ]
@@ -611,6 +657,40 @@ export default function App() {
               setSettingsSection("system");
               setActiveTab("settings");
             }}
+          />
+        )}
+
+        {activeTab === "ports" && (
+          <PortsView
+            ports={ports}
+            installedGames={standaloneGames}
+            mmapStatus={mmap}
+            focusedIndex={portFocus}
+            onFocusIndex={setPortFocus}
+            selectedPlatform={selectedPortPlatform}
+            onSelectPlatform={setSelectedPortPlatform}
+            syncingCatalog={syncingCatalog}
+            onSyncCatalog={handleSyncCatalog}
+            onInstallPort={handleInstallPort}
+            onOpenInstalledGame={(manifestId) => {
+              const idx = standaloneGames.findIndex((g) => g.id === manifestId);
+              if (idx >= 0) setLibraryFocus(idx);
+              setActiveTab("library");
+            }}
+            onGoToLinuxSettings={() => {
+              setSettingsSection("system");
+              setActiveTab("settings");
+            }}
+            onPickAsset={({ directory, title, extensions }) =>
+              api.pickPath({
+                directory,
+                title,
+                filters:
+                  !directory && extensions && extensions.length > 0
+                    ? [{ name: "Game Assets", extensions }]
+                    : undefined,
+              })
+            }
           />
         )}
 

@@ -1,0 +1,681 @@
+use chrono::Utc;
+use regex::RegexBuilder;
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Instant;
+use tauri::{AppHandle, Emitter};
+use tokio::process::Command;
+use uuid::Uuid;
+
+use crate::catalog::{GamePortRecipe, PortInstallStrategy};
+use crate::config::{default_data_dir, LauncherConfig};
+use crate::distro::SystemEnvironment;
+use crate::installer::extract_github_slug;
+use crate::manifest::{
+    is_elf_binary, load_library, save_library, upsert_manifest_in_vec, RecompManifest, RecompMode,
+    StandaloneConfig,
+};
+use crate::runner::{
+    build_execution_plan, JobFinishedEvent, JobLogEvent, JobStartedEvent, EVENT_JOB_FINISHED,
+    EVENT_JOB_LOG, EVENT_JOB_STARTED, EVENT_LIBRARY_UPDATED,
+};
+
+#[derive(Debug, Deserialize)]
+struct GithubRelease {
+    tag_name: String,
+    assets: Vec<GithubAsset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubAsset {
+    name: String,
+    browser_download_url: String,
+    size: u64,
+}
+
+pub fn port_install_dir(recipe_id: &str) -> PathBuf {
+    default_data_dir().join("recomps").join(recipe_id)
+}
+
+/// Selects the matching release asset from a GitHub Release using a case-insensitive regex.
+pub fn select_matching_asset<'a>(
+    assets: &'a [(String, String)],
+    pattern: &str,
+) -> Result<(&'a str, &'a str), String> {
+    let re = RegexBuilder::new(pattern)
+        .case_insensitive(true)
+        .build()
+        .map_err(|e| format!("Invalid asset_pattern regex '{pattern}': {e}"))?;
+
+    assets
+        .iter()
+        .find(|(name, _)| re.is_match(name))
+        .map(|(name, url)| (name.as_str(), url.as_str()))
+        .ok_or_else(|| {
+            let available: Vec<&str> = assets.iter().map(|(n, _)| n.as_str()).collect();
+            format!(
+                "No Linux release asset matched pattern '{pattern}'. Available assets: {}",
+                available.join(", ")
+            )
+        })
+}
+
+/// Recursively locate the installed playable binary inside `root_dir`:
+/// 1. Exact/case-insensitive filename match for `binary_hint`
+/// 2. Any `.appimage` file
+/// 3. Any Linux ELF executable (`\x7fELF`)
+pub fn locate_port_binary(root_dir: &Path, binary_hint: Option<&str>) -> Option<PathBuf> {
+    let mut files = Vec::new();
+    collect_files_recursive(root_dir, 4, &mut files);
+
+    if let Some(hint) = binary_hint.filter(|h| !h.trim().is_empty()) {
+        if let Some(found) = files.iter().find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.eq_ignore_ascii_case(hint))
+                .unwrap_or(false)
+        }) {
+            return Some(found.clone());
+        }
+    }
+
+    if let Some(appimage) = files.iter().find(|p| {
+        p.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("appimage"))
+            .unwrap_or(false)
+    }) {
+        return Some(appimage.clone());
+    }
+
+    files.into_iter().find(|p| {
+        let is_so = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.contains(".so"))
+            .unwrap_or(false);
+        !is_so && is_elf_binary(p)
+    })
+}
+
+fn find_flatpak_bundle(root_dir: &Path) -> Option<PathBuf> {
+    let mut files = Vec::new();
+    collect_files_recursive(root_dir, 4, &mut files);
+    files.into_iter().find(|p| {
+        p.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("flatpak"))
+            .unwrap_or(false)
+    })
+}
+
+fn collect_files_recursive(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            out.push(path);
+        } else if path.is_dir() && depth > 0 {
+            collect_files_recursive(&path, depth - 1, out);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn make_executable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(meta) = fs::metadata(path) {
+        let mut perms = meta.permissions();
+        perms.set_mode(perms.mode() | 0o755);
+        let _ = fs::set_permissions(path, perms);
+    }
+}
+
+#[cfg(not(unix))]
+fn make_executable(_path: &Path) {}
+
+fn emit_log(app: &AppHandle, job_id: &str, stream: &str, line: impl Into<String>) {
+    let _ = app.emit(
+        EVENT_JOB_LOG,
+        JobLogEvent {
+            job_id: job_id.to_string(),
+            stream: stream.to_string(),
+            line: line.into(),
+            timestamp: Utc::now().to_rfc3339(),
+        },
+    );
+}
+
+fn write_port_manifest(
+    recipe: &GamePortRecipe,
+    install_dir: &Path,
+    version: &str,
+    binary_path: String,
+    launch_args: Vec<String>,
+) -> Result<RecompManifest, String> {
+    let rel_or_abs_bin = Path::new(&binary_path)
+        .strip_prefix(install_dir)
+        .map(|rel| format!("./{}", rel.to_string_lossy()))
+        .unwrap_or(binary_path);
+
+    let mut manifest = RecompManifest {
+        schema_version: 1,
+        id: recipe.id.clone(),
+        name: recipe.name.clone(),
+        game_title: Some(recipe.game_title.clone()),
+        platform: recipe.platform.clone(),
+        version: version.trim_start_matches('v').to_string(),
+        description: recipe.description.clone(),
+        author: recipe.author.clone(),
+        repo_url: Some(recipe.repo_url.clone()),
+        cover_art: None,
+        hero_art: None,
+        logo_art: None,
+        icon: None,
+        mode: RecompMode::Standalone,
+        requires_mmap_min_addr_zero: recipe.requires_mmap_min_addr_zero,
+        tags: recipe.tags.clone(),
+        standalone: Some(StandaloneConfig {
+            binary_path: rel_or_abs_bin,
+            working_dir: Some(".".to_string()),
+            launch_args,
+            env: HashMap::new(),
+            build_command: None,
+            build_args: vec![],
+        }),
+        recompiler: None,
+        manifest_path: None,
+    };
+
+    let manifest_file = install_dir.join("recomplauncher.json");
+    let json = serde_json::to_string_pretty(&manifest)
+        .map_err(|e| format!("Failed to serialize port manifest: {e}"))?;
+    fs::write(&manifest_file, json)
+        .map_err(|e| format!("Failed to write {}: {e}", manifest_file.display()))?;
+
+    manifest.manifest_path = Some(manifest_file.to_string_lossy().to_string());
+    manifest.resolve_relative_paths(install_dir);
+    Ok(manifest)
+}
+
+async fn extract_archive(archive: &Path, dest_dir: &Path) -> Result<(), String> {
+    let name_lower = archive
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+
+    if name_lower.ends_with(".zip") {
+        // Try `unzip`, fall back to `bsdtar` (always present on Arch/CachyOS/SteamOS)
+        let unzip_res = Command::new("unzip")
+            .args([
+                "-o",
+                archive.to_string_lossy().as_ref(),
+                "-d",
+                dest_dir.to_string_lossy().as_ref(),
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .await;
+
+        match unzip_res {
+            Ok(out) if out.status.success() => return Ok(()),
+            _ => {
+                let bsdtar = Command::new("bsdtar")
+                    .args([
+                        "-xf",
+                        archive.to_string_lossy().as_ref(),
+                        "-C",
+                        dest_dir.to_string_lossy().as_ref(),
+                    ])
+                    .output()
+                    .await
+                    .map_err(|e| format!("Failed to extract zip (neither unzip nor bsdtar worked): {e}"))?;
+                if !bsdtar.status.success() {
+                    return Err(format!(
+                        "Archive extraction failed: {}",
+                        String::from_utf8_lossy(&bsdtar.stderr)
+                    ));
+                }
+                return Ok(());
+            }
+        }
+    }
+
+    if name_lower.ends_with(".tar.gz")
+        || name_lower.ends_with(".tgz")
+        || name_lower.ends_with(".tar.xz")
+        || name_lower.ends_with(".tar.zst")
+    {
+        let out = Command::new("tar")
+            .args([
+                "-xf",
+                archive.to_string_lossy().as_ref(),
+                "-C",
+                dest_dir.to_string_lossy().as_ref(),
+            ])
+            .output()
+            .await
+            .map_err(|e| format!("Failed to run tar: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "tar extraction failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        return Ok(());
+    }
+
+    // Raw executable / AppImage
+    make_executable(archive);
+    Ok(())
+}
+
+/// Installs a playable game port recipe asynchronously (GitHub Release, Flatpak release,
+/// or multi-step build recipe), copies optional user ROM/assets, writes `recomplauncher.json`,
+/// and adds the game directly to the Library.
+pub async fn install_game_port(
+    app: AppHandle,
+    recipe: GamePortRecipe,
+    user_asset_path: Option<String>,
+    env_info: SystemEnvironment,
+    cfg: LauncherConfig,
+) -> Result<String, String> {
+    let job_id = Uuid::new_v4().to_string();
+    let title = format!("Install Port: {}", recipe.name);
+    let preview = format!("{} ({:?})", recipe.repo_url, recipe.install.strategy);
+
+    let _ = app.emit(
+        EVENT_JOB_STARTED,
+        JobStartedEvent {
+            job_id: job_id.clone(),
+            manifest_id: recipe.id.clone(),
+            title,
+            command_preview: preview,
+            via_distrobox: recipe.install.strategy == PortInstallStrategy::BuildRecipe
+                && (env_info.is_immutable || cfg.force_distrobox),
+            container: if recipe.install.strategy == PortInstallStrategy::BuildRecipe
+                && (env_info.is_immutable || cfg.force_distrobox)
+            {
+                Some(cfg.distrobox_container.clone())
+            } else {
+                None
+            },
+            started_at: Utc::now().to_rfc3339(),
+        },
+    );
+
+    let jid = job_id.clone();
+    tokio::spawn(async move {
+        let started = Instant::now();
+        let outcome = run_port_install_pipeline(
+            &app,
+            &jid,
+            &recipe,
+            user_asset_path.as_deref(),
+            &env_info,
+            &cfg,
+        )
+        .await;
+
+        match outcome {
+            Ok((registered, binary_path)) => {
+                let mut library = load_library(&cfg.library_dirs);
+                upsert_manifest_in_vec(&mut library, registered.clone());
+                let _ = save_library(&library);
+                let _ = app.emit(EVENT_LIBRARY_UPDATED, &library);
+
+                emit_log(
+                    &app,
+                    &jid,
+                    "system",
+                    format!(
+                        "Installed '{}' and registered in Library (ready to launch or add to Steam).",
+                        registered.name
+                    ),
+                );
+                let _ = app.emit(
+                    EVENT_JOB_FINISHED,
+                    JobFinishedEvent {
+                        job_id: jid,
+                        manifest_id: recipe.id,
+                        exit_code: Some(0),
+                        success: true,
+                        cancelled: false,
+                        duration_ms: started.elapsed().as_millis() as u64,
+                        output_binary: Some(binary_path),
+                        registered_manifest: Some(registered),
+                    },
+                );
+            }
+            Err(err_msg) => {
+                emit_log(&app, &jid, "stderr", err_msg);
+                let _ = app.emit(
+                    EVENT_JOB_FINISHED,
+                    JobFinishedEvent {
+                        job_id: jid,
+                        manifest_id: recipe.id,
+                        exit_code: Some(1),
+                        success: false,
+                        cancelled: false,
+                        duration_ms: started.elapsed().as_millis() as u64,
+                        output_binary: None,
+                        registered_manifest: None,
+                    },
+                );
+            }
+        }
+    });
+
+    Ok(job_id)
+}
+
+async fn run_port_install_pipeline(
+    app: &AppHandle,
+    job_id: &str,
+    recipe: &GamePortRecipe,
+    user_asset_path: Option<&str>,
+    env_info: &SystemEnvironment,
+    cfg: &LauncherConfig,
+) -> Result<(RecompManifest, String), String> {
+    let install_dir = port_install_dir(&recipe.id);
+    fs::create_dir_all(&install_dir)
+        .map_err(|e| format!("Failed to create {}: {e}", install_dir.display()))?;
+
+    // Copy optional user ROM / asset file into install directory so the port finds it immediately
+    if let Some(asset_raw) = user_asset_path.filter(|s| !s.trim().is_empty()) {
+        let expanded = shellexpand::tilde(asset_raw).into_owned();
+        let src = Path::new(&expanded);
+        if src.is_file() {
+            let dest_name = recipe
+                .asset_prompt
+                .as_ref()
+                .and_then(|p| p.target_filename.clone())
+                .or_else(|| {
+                    src.file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|s| s.to_string())
+                })
+                .unwrap_or_else(|| "game_rom".to_string());
+            let dest = install_dir.join(&dest_name);
+            emit_log(
+                app,
+                job_id,
+                "stdout",
+                format!("Copying user asset '{}' -> {}", src.display(), dest.display()),
+            );
+            fs::copy(src, &dest).map_err(|e| format!("Failed to copy user asset: {e}"))?;
+        }
+    }
+
+    match recipe.install.strategy {
+        PortInstallStrategy::GithubRelease | PortInstallStrategy::GithubReleaseFlatpak => {
+            let slug = extract_github_slug(&recipe.repo_url)
+                .ok_or_else(|| format!("Unsupported repo_url '{}'", recipe.repo_url))?;
+            let pattern = recipe
+                .install
+                .asset_pattern
+                .as_deref()
+                .ok_or_else(|| "Missing asset_pattern in port recipe".to_string())?;
+
+            emit_log(
+                app,
+                job_id,
+                "stdout",
+                format!("Querying latest GitHub Release for {slug}..."),
+            );
+
+            let client = reqwest::Client::builder()
+                .user_agent("Hand-Compiled/0.1")
+                .timeout(std::time::Duration::from_secs(120))
+                .build()
+                .map_err(|e| format!("HTTP client error: {e}"))?;
+
+            let release: GithubRelease = client
+                .get(format!("https://api.github.com/repos/{slug}/releases/latest"))
+                .send()
+                .await
+                .map_err(|e| format!("GitHub API request failed: {e}"))?
+                .error_for_status()
+                .map_err(|e| format!("GitHub API error: {e}"))?
+                .json()
+                .await
+                .map_err(|e| format!("Failed to parse GitHub release JSON: {e}"))?;
+
+            let asset_pairs: Vec<(String, String)> = release
+                .assets
+                .iter()
+                .map(|a| (a.name.clone(), a.browser_download_url.clone()))
+                .collect();
+
+            let (asset_name, download_url) = select_matching_asset(&asset_pairs, pattern)?;
+            let asset_size = release
+                .assets
+                .iter()
+                .find(|a| a.name == asset_name)
+                .map(|a| a.size)
+                .unwrap_or(0);
+
+            emit_log(
+                app,
+                job_id,
+                "stdout",
+                format!(
+                    "Downloading {} ({:.1} MB) [release {}]...",
+                    asset_name,
+                    asset_size as f64 / (1024.0 * 1024.0),
+                    release.tag_name
+                ),
+            );
+
+            let bytes = client
+                .get(download_url)
+                .send()
+                .await
+                .map_err(|e| format!("Download failed: {e}"))?
+                .error_for_status()
+                .map_err(|e| format!("Download HTTP error: {e}"))?
+                .bytes()
+                .await
+                .map_err(|e| format!("Failed reading download stream: {e}"))?;
+
+            let downloaded_path = install_dir.join(asset_name);
+            fs::write(&downloaded_path, &bytes)
+                .map_err(|e| format!("Failed to write {}: {e}", downloaded_path.display()))?;
+
+            emit_log(app, job_id, "stdout", format!("Extracting {asset_name}..."));
+            extract_archive(&downloaded_path, &install_dir).await?;
+
+            if recipe.install.strategy == PortInstallStrategy::GithubReleaseFlatpak {
+                let app_id = recipe
+                    .install
+                    .flatpak_app_id
+                    .as_deref()
+                    .ok_or_else(|| "Missing flatpak_app_id in recipe".to_string())?;
+                let bundle = find_flatpak_bundle(&install_dir)
+                    .ok_or_else(|| "No .flatpak bundle found inside release archive".to_string())?;
+                emit_log(
+                    app,
+                    job_id,
+                    "stdout",
+                    format!("Installing user Flatpak bundle {}...", bundle.display()),
+                );
+                let out = Command::new("flatpak")
+                    .args([
+                        "install",
+                        "--user",
+                        "-y",
+                        "--reinstall",
+                        bundle.to_string_lossy().as_ref(),
+                    ])
+                    .output()
+                    .await
+                    .map_err(|e| format!("Failed to run flatpak install: {e}"))?;
+                if !out.status.success() {
+                    return Err(format!(
+                        "flatpak install failed: {}",
+                        String::from_utf8_lossy(&out.stderr)
+                    ));
+                }
+                let mut launch_args = vec!["run".to_string(), app_id.to_string()];
+                launch_args.extend(recipe.install.launch_args.clone());
+                let manifest = write_port_manifest(
+                    recipe,
+                    &install_dir,
+                    &release.tag_name,
+                    "flatpak".to_string(),
+                    launch_args,
+                )?;
+                Ok((manifest, format!("flatpak run {app_id}")))
+            } else {
+                let bin = locate_port_binary(&install_dir, recipe.install.binary_hint.as_deref())
+                    .ok_or_else(|| {
+                        format!(
+                            "Could not locate a Linux executable inside {}",
+                            install_dir.display()
+                        )
+                    })?;
+                make_executable(&bin);
+                let bin_str = bin.to_string_lossy().to_string();
+                emit_log(app, job_id, "stdout", format!("Detected executable: {bin_str}"));
+                let manifest = write_port_manifest(
+                    recipe,
+                    &install_dir,
+                    &release.tag_name,
+                    bin_str.clone(),
+                    recipe.install.launch_args.clone(),
+                )?;
+                Ok((manifest, bin_str))
+            }
+        }
+        PortInstallStrategy::BuildRecipe => {
+            let build_dir = default_data_dir().join("builds").join(&recipe.id);
+            fs::create_dir_all(&build_dir)
+                .map_err(|e| format!("Failed to create build dir: {e}"))?;
+
+            let mut script_lines = vec![
+                "set -e".to_string(),
+                format!(
+                    "if [ -d '{}'/'.git' ]; then git -C '{}' pull --ff-only; else git clone --depth 1 --recurse-submodules '{}' '{}'; fi",
+                    build_dir.display(),
+                    build_dir.display(),
+                    recipe.repo_url,
+                    build_dir.display()
+                ),
+                format!("cd '{}'", build_dir.display()),
+            ];
+
+            let asset_val = user_asset_path
+                .map(|p| shellexpand::tilde(p).into_owned())
+                .unwrap_or_default();
+            for step in &recipe.install.build_steps {
+                let rendered = step
+                    .replace("{output_dir}", &install_dir.to_string_lossy())
+                    .replace("{asset_path}", &asset_val);
+                script_lines.push(rendered);
+            }
+
+            let plan = build_execution_plan(
+                "sh",
+                &["-c".to_string(), script_lines.join("\n")],
+                None,
+                HashMap::new(),
+                true,
+                env_info,
+                cfg,
+            );
+            emit_log(app, job_id, "system", format!("$ {}", plan.preview));
+
+            let out = Command::new(&plan.program)
+                .args(&plan.args)
+                .output()
+                .await
+                .map_err(|e| format!("Failed to run build recipe: {e}"))?;
+
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                emit_log(app, job_id, "stdout", line);
+            }
+            for line in String::from_utf8_lossy(&out.stderr).lines() {
+                emit_log(app, job_id, "stderr", line);
+            }
+            if !out.status.success() {
+                return Err(format!(
+                    "Build recipe failed with exit code {:?}",
+                    out.status.code()
+                ));
+            }
+
+            let bin = locate_port_binary(&install_dir, recipe.install.binary_hint.as_deref())
+                .or_else(|| locate_port_binary(&build_dir, recipe.install.binary_hint.as_deref()))
+                .ok_or_else(|| "Build succeeded but no compiled Linux binary was found.".to_string())?;
+            make_executable(&bin);
+            let bin_str = bin.to_string_lossy().to_string();
+            let manifest = write_port_manifest(
+                recipe,
+                &install_dir,
+                "source",
+                bin_str.clone(),
+                recipe.install.launch_args.clone(),
+            )?;
+            Ok((manifest, bin_str))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn matches_real_upstream_linux_release_assets() {
+        let zelda_assets = vec![
+            ("Zelda64Recompiled-v1.2.2-Linux-ARM64.zip".to_string(), "https://example/arm".to_string()),
+            ("Zelda64Recompiled-v1.2.2-Linux-X64.zip".to_string(), "https://example/x64".to_string()),
+            ("Zelda64Recompiled-v1.2.2-Windows.zip".to_string(), "https://example/win".to_string()),
+        ];
+        let (name, url) = select_matching_asset(&zelda_assets, r"Linux-X64\.zip$").unwrap();
+        assert_eq!(name, "Zelda64Recompiled-v1.2.2-Linux-X64.zip");
+        assert_eq!(url, "https://example/x64");
+
+        let soh_assets = vec![
+            ("SoH-Dewey-Delta-Win64.zip".to_string(), "https://example/win".to_string()),
+            ("SoH-Dewey-Delta.appimage".to_string(), "https://example/app".to_string()),
+        ];
+        let (name2, _) = select_matching_asset(&soh_assets, r"\.appimage$").unwrap();
+        assert_eq!(name2, "SoH-Dewey-Delta.appimage");
+    }
+
+    #[test]
+    fn locates_nested_binary_and_writes_port_manifest() {
+        let dir = tempdir().unwrap();
+        let nested = dir.path().join("release_dir");
+        fs::create_dir_all(&nested).unwrap();
+        let bin = nested.join("Zelda64Recompiled");
+        fs::write(&bin, b"\x7fELF\x02\x01\x01\x00test").unwrap();
+
+        let found = locate_port_binary(dir.path(), Some("Zelda64Recompiled")).unwrap();
+        assert_eq!(found, bin);
+
+        let recipe = crate::catalog::bundled_fallback_ports()
+            .into_iter()
+            .find(|p| p.id == "zelda64-recompiled")
+            .unwrap();
+        let manifest = write_port_manifest(
+            &recipe,
+            dir.path(),
+            "v1.2.2",
+            found.to_string_lossy().to_string(),
+            vec![],
+        )
+        .unwrap();
+        assert_eq!(manifest.version, "1.2.2");
+        assert!(dir.path().join("recomplauncher.json").exists());
+    }
+}

@@ -166,10 +166,50 @@ export interface ArtworkFetchResult {
   steam_grid_files_written: string[];
 }
 
+export type PortInstallStrategy =
+  | "github_release"
+  | "github_release_flatpak"
+  | "build_recipe";
+
+export interface PortAssetPrompt {
+  label: string;
+  kind: "file" | "directory";
+  extensions: string[];
+  target_filename?: string | null;
+  required: boolean;
+  help_text?: string | null;
+}
+
+export interface PortInstallSpec {
+  strategy: PortInstallStrategy;
+  asset_pattern?: string | null;
+  binary_hint?: string | null;
+  flatpak_app_id?: string | null;
+  build_steps: string[];
+  launch_args: string[];
+}
+
+export interface GamePortRecipe {
+  schema_version: number;
+  id: string;
+  name: string;
+  game_title: string;
+  platform: string;
+  author?: string | null;
+  description: string;
+  repo_url: string;
+  requires_mmap_min_addr_zero: boolean;
+  tags: string[];
+  asset_prompt?: PortAssetPrompt | null;
+  install: PortInstallSpec;
+}
+
 export interface CatalogSyncResult {
   source_url: string;
   recompiler_count: number;
+  port_count: number;
   updated_library: RecompManifest[];
+  updated_ports: GamePortRecipe[];
 }
 
 export interface JobStartedEvent {
@@ -200,5 +240,5 @@ export interface JobFinishedEvent {
   registered_manifest?: RecompManifest | null;
 }
 
-export type ActiveTab = "library" | "recompilers" | "console" | "settings";
+export type ActiveTab = "library" | "ports" | "recompilers" | "console" | "settings";
 export type SettingsSection = "general" | "steam" | "system" | "advanced";

@@ -12,48 +12,139 @@ pub const DEFAULT_CATALOG_URL: &str =
 
 const FALLBACK_CATALOG_JSON: &str = include_str!("../resources/catalog.fallback.json");
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PortInstallStrategy {
+    GithubRelease,
+    GithubReleaseFlatpak,
+    BuildRecipe,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortAssetPrompt {
+    pub label: String,
+    pub kind: String, // "file" | "directory"
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    #[serde(default)]
+    pub target_filename: Option<String>,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub help_text: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortInstallSpec {
+    pub strategy: PortInstallStrategy,
+    #[serde(default)]
+    pub asset_pattern: Option<String>,
+    #[serde(default)]
+    pub binary_hint: Option<String>,
+    #[serde(default)]
+    pub flatpak_app_id: Option<String>,
+    #[serde(default)]
+    pub build_steps: Vec<String>,
+    #[serde(default)]
+    pub launch_args: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GamePortRecipe {
+    #[serde(default = "default_one")]
+    pub schema_version: u32,
+    pub id: String,
+    pub name: String,
+    pub game_title: String,
+    pub platform: String,
+    #[serde(default)]
+    pub author: Option<String>,
+    pub description: String,
+    pub repo_url: String,
+    #[serde(default)]
+    pub requires_mmap_min_addr_zero: bool,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub asset_prompt: Option<PortAssetPrompt>,
+    pub install: PortInstallSpec,
+}
+
+fn default_one() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RemoteCatalog {
     pub catalog_version: u32,
     #[serde(default)]
     pub repository: Option<String>,
+    #[serde(default)]
     pub recompilers: Vec<RecompManifest>,
+    #[serde(default)]
+    pub ports: Vec<GamePortRecipe>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CatalogSyncResult {
     pub source_url: String,
     pub recompiler_count: usize,
+    pub port_count: usize,
     pub updated_library: Vec<RecompManifest>,
+    pub updated_ports: Vec<GamePortRecipe>,
 }
 
 pub fn catalog_cache_path() -> PathBuf {
     default_data_dir().join("catalog-cache.json")
 }
 
-/// Parses the bundled offline fallback `catalog.fallback.json` shipped inside the binary.
-pub fn bundled_fallback_recompilers() -> Vec<RecompManifest> {
-    serde_json::from_str::<RemoteCatalog>(FALLBACK_CATALOG_JSON)
-        .map(|c| c.recompilers)
-        .unwrap_or_default()
+fn parse_fallback_catalog() -> RemoteCatalog {
+    serde_json::from_str::<RemoteCatalog>(FALLBACK_CATALOG_JSON).unwrap_or(RemoteCatalog {
+        catalog_version: 2,
+        repository: None,
+        recompilers: Vec::new(),
+        ports: Vec::new(),
+    })
 }
 
-/// Loads recompilers from the local disk cache if present, otherwise falls back to the
-/// bundled offline snapshot so handhelds always work without internet access.
-pub fn load_cached_or_fallback_recompilers() -> Vec<RecompManifest> {
+fn load_cached_or_fallback_catalog() -> RemoteCatalog {
     let cache_path = catalog_cache_path();
     if let Ok(raw) = fs::read_to_string(&cache_path) {
         if let Ok(parsed) = serde_json::from_str::<RemoteCatalog>(&raw) {
-            if !parsed.recompilers.is_empty() {
-                return parsed.recompilers;
+            if !parsed.recompilers.is_empty() || !parsed.ports.is_empty() {
+                return parsed;
             }
         }
     }
-    bundled_fallback_recompilers()
+    parse_fallback_catalog()
 }
 
-/// Merges remote catalog recompiler definitions into an existing library, updating
-/// catalog-managed entries while preserving user standalone games and custom tools.
+pub fn bundled_fallback_recompilers() -> Vec<RecompManifest> {
+    parse_fallback_catalog().recompilers
+}
+
+pub fn bundled_fallback_ports() -> Vec<GamePortRecipe> {
+    parse_fallback_catalog().ports
+}
+
+pub fn load_cached_or_fallback_recompilers() -> Vec<RecompManifest> {
+    let cat = load_cached_or_fallback_catalog();
+    if cat.recompilers.is_empty() {
+        bundled_fallback_recompilers()
+    } else {
+        cat.recompilers
+    }
+}
+
+pub fn load_cached_or_fallback_ports() -> Vec<GamePortRecipe> {
+    let cat = load_cached_or_fallback_catalog();
+    if cat.ports.is_empty() {
+        bundled_fallback_ports()
+    } else {
+        cat.ports
+    }
+}
+
 pub fn merge_catalog_into_library(
     library: &mut Vec<RecompManifest>,
     catalog_recompilers: Vec<RecompManifest>,
@@ -69,8 +160,6 @@ pub fn merge_catalog_into_library(
     count
 }
 
-/// Downloads `catalog.json` from the configured GitHub registry URL, caches it locally,
-/// merges it into the persisted library, and returns the updated library.
 pub async fn sync_remote_catalog(
     catalog_url: &str,
     scan_dirs: &[String],
@@ -105,11 +194,10 @@ pub async fn sync_remote_catalog(
     let parsed: RemoteCatalog = serde_json::from_str(&raw)
         .map_err(|e| format!("Invalid catalog.json format: {e}"))?;
 
-    if parsed.recompilers.is_empty() {
-        return Err("Remote catalog contained zero recompiler entries.".to_string());
+    if parsed.recompilers.is_empty() && parsed.ports.is_empty() {
+        return Err("Remote catalog contained zero entries.".to_string());
     }
 
-    // Write local offline cache atomically
     let cache_path = catalog_cache_path();
     if let Some(parent) = cache_path.parent() {
         let _ = fs::create_dir_all(parent);
@@ -123,10 +211,19 @@ pub async fn sync_remote_catalog(
     let recompiler_count = merge_catalog_into_library(&mut library, parsed.recompilers);
     save_library(&library)?;
 
+    let updated_ports = if parsed.ports.is_empty() {
+        bundled_fallback_ports()
+    } else {
+        parsed.ports
+    };
+    let port_count = updated_ports.len();
+
     Ok(CatalogSyncResult {
         source_url: url.to_string(),
         recompiler_count,
+        port_count,
         updated_library: library,
+        updated_ports,
     })
 }
 
@@ -137,7 +234,7 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
-    fn bundled_fallback_catalog_parses_all_handheld_consoles() {
+    fn bundled_fallback_catalog_parses_all_handheld_consoles_and_ports() {
         let tools = bundled_fallback_recompilers();
         assert!(tools.len() >= 9);
         let platforms: Vec<&str> = tools.iter().map(|t| t.platform.as_str()).collect();
@@ -145,6 +242,11 @@ mod tests {
         {
             assert!(platforms.contains(&expected), "Missing {expected}");
         }
+
+        let ports = bundled_fallback_ports();
+        assert!(ports.len() >= 9);
+        assert!(ports.iter().any(|p| p.id == "zelda64-recompiled"));
+        assert!(ports.iter().any(|p| p.id == "unleashed-recompiled"));
     }
 
     #[test]

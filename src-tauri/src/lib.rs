@@ -3,6 +3,7 @@ pub mod config;
 pub mod distro;
 pub mod installer;
 pub mod manifest;
+pub mod ports;
 pub mod runner;
 pub mod steam_grid;
 pub mod steam_vdf;
@@ -14,13 +15,16 @@ use std::sync::Arc;
 use tauri::{AppHandle, State};
 use tokio::sync::Mutex;
 
-use crate::catalog::{sync_remote_catalog, CatalogSyncResult};
+use crate::catalog::{
+    load_cached_or_fallback_ports, sync_remote_catalog, CatalogSyncResult, GamePortRecipe,
+};
 use crate::config::{load_config, save_config, LauncherConfig};
 use crate::distro::{detect_environment, SystemEnvironment};
 use crate::installer::{check_all_tools_status, install_or_update_tool, ToolInstallStatus};
 use crate::manifest::{
     load_library, parse_manifest_file, save_library, upsert_manifest_in_vec, RecompManifest,
 };
+use crate::ports::install_game_port;
 use crate::runner::{launch_standalone_game, start_recompiler_job, JobManager};
 use crate::steam_grid::{fetch_steamgriddb_artwork, steam_grid_dir_from_vdf, ArtworkFetchResult};
 use crate::steam_vdf::{
@@ -70,6 +74,29 @@ async fn sync_recompiler_catalog(
 ) -> Result<CatalogSyncResult, String> {
     let cfg = state.config.lock().await.clone();
     sync_remote_catalog(&cfg.catalog_url, &cfg.library_dirs).await
+}
+
+#[tauri::command]
+async fn get_game_ports() -> Result<Vec<GamePortRecipe>, String> {
+    Ok(load_cached_or_fallback_ports())
+}
+
+#[tauri::command]
+async fn install_port_recipe(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    port_id: String,
+    user_asset_path: Option<String>,
+) -> Result<String, String> {
+    let cfg = state.config.lock().await.clone();
+    let ports = load_cached_or_fallback_ports();
+    let recipe = ports
+        .into_iter()
+        .find(|p| p.id == port_id)
+        .ok_or_else(|| format!("Port recipe '{port_id}' not found"))?;
+    let env_info = detect_environment(&cfg.distrobox_container);
+
+    install_game_port(app, recipe, user_asset_path, env_info, cfg).await
 }
 
 #[tauri::command]
@@ -321,6 +348,8 @@ pub fn run() {
             get_system_environment,
             get_library,
             sync_recompiler_catalog,
+            get_game_ports,
+            install_port_recipe,
             get_tool_statuses,
             install_recompiler_tool,
             import_manifest_file,

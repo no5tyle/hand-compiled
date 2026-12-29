@@ -53,6 +53,7 @@ export const ControllerFooter: React.FC<ControllerFooterProps> = ({
             <Hint keys="X" label="Add to Steam" />
           </>
         )}
+        {activeTab === "ports" && <Hint keys="A" label="Install Port" />}
         {activeTab === "recompilers" && (
           <>
             <Hint keys="A" label="Compile" />
