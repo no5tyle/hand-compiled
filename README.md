@@ -1,87 +1,210 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/readme-banner-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/branding/readme-banner-light.png">
-    <img alt="Hand Compiled — Cross-distro Linux & handheld launcher for static game recompilations" src="assets/branding/readme-banner-dark.png" width="100%">
-  </picture>
-</p>
+<div align="center">
 
-<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/branding/readme-banner-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/branding/readme-banner-light.png">
+  <img alt="Hand Compiled — Cross-distro Linux & handheld launcher for static game recompilations" src="assets/branding/readme-banner-dark.png" width="100%">
+</picture>
+
+<br />
+<br />
+
+<p>
   <a href="https://github.com/no5tyle/hand-compiled/actions/workflows/build-appimage.yml">
-    <img alt="Build Linux AppImage" src="https://img.shields.io/github/actions/workflow/status/no5tyle/hand-compiled/build-appimage.yml?branch=main&label=Linux%20AppImage&style=flat-square">
+    <img alt="Linux AppImage CI" src="https://img.shields.io/github/actions/workflow/status/no5tyle/hand-compiled/build-appimage.yml?branch=main&label=Linux%20AppImage&style=flat-square&color=10b981">
   </a>
   <a href="https://github.com/no5tyle/hand-compiled-catalog">
-    <img alt="Community Catalog" src="https://img.shields.io/badge/catalog-hand--compiled--catalog-2563eb?style=flat-square">
+    <img alt="Community Catalog" src="https://img.shields.io/badge/Catalog-hand--compiled--catalog-2563eb?style=flat-square">
   </a>
+  <img alt="Tauri 2 + Rust" src="https://img.shields.io/badge/Stack-Tauri%202%20%C2%B7%20Rust%20%C2%B7%20React-171717?style=flat-square">
   <a href="LICENSE">
-    <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-171717?style=flat-square">
+    <img alt="MIT License" src="https://img.shields.io/badge/License-MIT-525252?style=flat-square">
   </a>
 </p>
 
-**Hand Compiled** is a cross-distro Linux desktop and handheld launcher for static game recompilations and native console ports, built with **Tauri 2** (Rust + React/TypeScript + Tailwind CSS) and packaged as a portable **AppImage**.
+<p>
+  <strong>A cross-distro Linux desktop &amp; handheld launcher for static game recompilations and native console ports.</strong><br />
+  Built for Steam Deck, Bazzite, SteamOS, CachyOS, and Linux desktops — packaged as a portable <code>.AppImage</code>.
+</p>
+
+<p>
+  <a href="#highlights">Highlights</a> &nbsp;·&nbsp;
+  <a href="#playable-ports--recompilers">Ports &amp; Recompilers</a> &nbsp;·&nbsp;
+  <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
+  <a href="#steam-deck--handheld-setup">Steam Deck</a> &nbsp;·&nbsp;
+  <a href="#manifest-format">Manifest Format</a> &nbsp;·&nbsp;
+  <a href="#branding">Branding</a>
+</p>
+
+</div>
 
 ---
 
-## Features
-
-1. **Controller-Navigable Big Picture UI (Web Gamepad API)**
-   - Clean, flat Light & Dark interface designed for `1280×800` handhelds and desktops.
-   - Polls `navigator.getGamepads()` via `requestAnimationFrame` with analog deadzone and D-Pad auto-repeat (`LB`/`RB` switches views, `A` launches/installs/compiles, `X` adds to Steam, `Start` toggles fullscreen), mirrored with keyboard controls.
-   - Automatically applies `WEBKIT_DISABLE_DMABUF_RENDERER=1` inside Gamescope / Steam Gaming Mode and NVIDIA Linux sessions—no manual Steam Launch Options needed.
-
-2. **Playable Game Port Recipes (`Ports`) & `recomplauncher.json` Discovery**
-   - One-click installation of real community Linux ports (*Zelda 64: Recompiled*, *Banjo: Recompiled*, *Star Fox 64: Recompiled*, *Goemon 64: Recompiled*, *Unleashed Recompiled*, *Ship of Harkinian*, *2Ship2Harkinian*, *Starship*, *SpaghettiKart*) directly from official upstream GitHub Releases, Flatpak bundles, or source build recipes.
-   - Automatically generates `recomplauncher.json` manifests, resolves relative paths, and scans library folders (`~/.local/share/hand-compiled/recomps/`) for drop-in standalone builds.
-
-3. **Community Recompiler Catalog (`Recompilers`)**
-   - Syncs generic CLI recompilers across **Switch, PSP, PS1, PS2, PS3, PS4, N64, GameCube/Wii, and Xbox 360** from [no5tyle/hand-compiled-catalog](https://github.com/no5tyle/hand-compiled-catalog) with local caching and a bundled offline fallback.
-   - Built-in **Install Tool** / **Update Tool** pipeline plus post-compile ELF detection and Library auto-registration.
-
-4. **Immutable Linux Detection & Distrobox Runner**
-   - Inspects `/etc/os-release`, `/run/ostree-booted`, `/etc/steamos-release`, `rpm-ostree`, `steamos-readonly`, and `/proc/mounts` to detect immutable OSes (Bazzite, SteamOS, Fedora Atomic, ChimeraOS, NixOS).
-   - Automatically delegates CLI builds through `distrobox enter --no-tty <container> -- <command> <args...>` while streaming `stdout`/`stderr` live to **Console**, with job cancellation.
-   - Includes [packaging/distrobox-recomp.ini](packaging/distrobox-recomp.ini) to provision a `recomp-dev` build container (`distrobox assemble create --file packaging/distrobox-recomp.ini`).
-
-5. **`/proc/sys/vm/mmap_min_addr` Guard**
-   - Checks `/proc/sys/vm/mmap_min_addr` and `/etc/sysctl.d/*.conf` and offers a one-click PolicyKit (`pkexec`) action in **Settings → Linux System** to persist `vm.mmap_min_addr = 0` via `/etc/sysctl.d/99-recomp-mmap.conf`.
-
-6. **Steam Gaming Mode `shortcuts.vdf` & SteamGridDB Artwork**
-   - Pure-Rust Binary VDF parser/writer (`src-tauri/src/steam_vdf.rs`) with Steam's `CRC32(exe + appname) | 0x80000000` AppID calculation, native + Flatpak Steam profile discovery, `.bak` backups, and atomic writes.
-   - Optional SteamGridDB API integration downloads vertical capsule, hero, logo, and icon artwork into both your Library and Steam's `userdata/<id>/config/grid/`.
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/recompilers-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/recompilers-light.png">
+    <img alt="Hand Compiled UI Preview" src="assets/screenshots/recompilers-dark.png" width="92%">
+  </picture>
+  <p><sub>Clean, gradient-free Light &amp; Dark Big Picture UI designed for 1280×800 handheld displays and full controller navigation.</sub></p>
+</div>
 
 ---
 
-## Quick Start (Linux / Steam Deck)
+## Highlights
 
-### Download AppImage
-Grab the latest `Hand-Compiled-Linux-AppImage` artifact from [GitHub Actions](https://github.com/no5tyle/hand-compiled/actions/workflows/build-appimage.yml):
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Controller-First Big Picture UI</h3>
+      <p>Full <strong>Web Gamepad API</strong> support (Steam Deck, Xbox, DualSense, generic Linux controllers) with analog deadzone, D-Pad repeat, and mirrored keyboard controls. Light, Dark, and System themes.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>One-Click Playable Game Ports</h3>
+      <p>Browse curated <strong>Ports</strong> (Zelda 64, Banjo, Star Fox 64, Goemon 64, Sonic Unleashed, Ship of Harkinian, SpaghettiKart) installed directly from official GitHub Releases, Flatpak bundles, or source build recipes.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Immutable Distro &amp; Distrobox Runner</h3>
+      <p>Automatically detects <strong>Bazzite, SteamOS, Fedora Atomic, ChimeraOS, and NixOS</strong> and delegates CLI compilation to a configured Distrobox container while streaming <code>stdout</code>/<code>stderr</code> live.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>Steam Gaming Mode &amp; Artwork</h3>
+      <p>Pure-Rust binary <code>shortcuts.vdf</code> injector with CRC32 AppID calculation, <code>.bak</code> backups, atomic writes, and optional <strong>SteamGridDB</strong> cover/hero/logo sync directly into <code>config/grid/</code>.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Kernel <code>vm.mmap_min_addr</code> Guard</h3>
+      <p>Probes <code>/proc/sys/vm/mmap_min_addr</code> and offers a one-click PolicyKit (<code>pkexec</code>) action to persist <code>vm.mmap_min_addr = 0</code> in <code>/etc/sysctl.d/99-recomp-mmap.conf</code> for low-address recomps.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>Live Community Catalog</h3>
+      <p>Syncs new console recompilers and playable port recipes from <a href="https://github.com/no5tyle/hand-compiled-catalog">hand-compiled-catalog</a> without waiting for an AppImage release, with local offline caching.</p>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Playable Ports & Recompilers
+
+Hand Compiled pulls its catalog from **[no5tyle/hand-compiled-catalog](https://github.com/no5tyle/hand-compiled-catalog)** (and ships a bundled offline fallback). Pull requests to add new tools or game ports go directly to the catalog repo.
+
+| Category | Included Targets |
+| :--- | :--- |
+| **Playable Game Ports (`Ports`)** | **N64:** Zelda 64: Recompiled, Banjo: Recompiled, Star Fox 64: Recompiled, Goemon 64: Recompiled, Ship of Harkinian, 2Ship2Harkinian, Starship, SpaghettiKart &nbsp;·&nbsp; **Xbox 360:** Unleashed Recompiled |
+| **CLI Recompilers (`Recompilers`)** | **Switch:** Switch2RECOMP &nbsp;·&nbsp; **PSP:** psprecomp &nbsp;·&nbsp; **PS1:** psxrecomp &nbsp;·&nbsp; **PS2:** PS2Recomp &nbsp;·&nbsp; **PS3:** ps3recomp &nbsp;·&nbsp; **PS4:** PS4Recomp &nbsp;·&nbsp; **N64:** N64Recomp &nbsp;·&nbsp; **GameCube/Wii:** GekkoRecomp &nbsp;·&nbsp; **Xbox 360:** XenonRecomp |
+
+> [!NOTE]
+> Hand Compiled never bundles copyrighted ROMs, BIOS files, encryption keys, or third-party recompiler binaries. You supply your own legally dumped game files; tools and port binaries are fetched from their official upstream repositories.
+
+---
+
+## Quick Start
+
+### Download Portable AppImage
+
+Grab the latest **`Hand-Compiled-Linux-AppImage`** build from [GitHub Actions](https://github.com/no5tyle/hand-compiled/actions/workflows/build-appimage.yml):
 
 ```bash
 chmod +x Hand*.AppImage
 ./Hand*.AppImage
 ```
 
-### Build from Source
+> [!TIP]
+> On Arch / CachyOS without FUSE 2 installed, either run `sudo pacman -S fuse2` or launch with `APPIMAGE_EXTRACT_AND_RUN=1 ./Hand*.AppImage`.
 
-Install Tauri 2 Linux dependencies (`webkit2gtk-4.1`, `gtk3`, `librsvg`, `patchelf`, Node.js 20+, Rust stable):
+### Distro Compatibility
 
-```bash
-npm ci
-npm run tauri:dev
-
-# Run Rust unit tests
-cd src-tauri && cargo test
-
-# Build portable Linux AppImage
-./scripts/build-appimage.sh
-```
+| Distribution | Execution Mode | Notes |
+| :--- | :--- | :--- |
+| **SteamOS / Bazzite / ChimeraOS** | Immutable → Auto **Distrobox** | Provision a build container via `distrobox assemble create --file packaging/distrobox-recomp.ini` |
+| **CachyOS / Arch Linux** | Mutable → Native Host | Optional Distrobox delegation available under **Settings → Advanced** |
+| **Fedora / Ubuntu / Pop!_OS** | Mutable → Native Host | Full AppImage & native Steam / Flatpak Steam profile detection |
 
 ---
 
-## Branding & Community Assets
+## Steam Deck & Handheld Setup
 
-Editable vector sources and rendered PNGs (512×512 icons, 1600×900 Discord server banner, and 1280×340 Light/Dark README headers) are included in [`assets/branding/`](assets/branding/).
+1. Add the `.AppImage` to Steam from Desktop Mode (**Right-click → Add to Steam**).
+2. Switch to **Gaming Mode** and launch—Hand Compiled automatically detects Gamescope (`GAMESCOPE_WAYLAND_DISPLAY`) and applies WebKitGTK DMA-BUF mitigations with **zero manual Launch Options required**.
+3. Use standard gamepad controls:
+
+| Input | Action |
+| :--- | :--- |
+| **LB / RB** *(or `Q` / `E`)* | Switch between Library, Ports, Recompilers, Console, Settings |
+| **D-Pad / Left Stick** *(or `WASD` / Arrows)* | Navigate games, ports, and tools |
+| **A** *(or `Enter`)* | Launch game / Install port / Compile |
+| **X** | Inject selected binary + artwork into Steam `shortcuts.vdf` |
+| **Start** *(or `F11`)* | Toggle fullscreen |
+
+---
+
+## Manifest Format
+
+Drop any standalone recompilation folder containing a `recomplauncher.json` into `~/.local/share/hand-compiled/recomps/` (or import it from an SD card) for automatic discovery.
+
+<details>
+<summary><strong>Example <code>recomplauncher.json</code></strong></summary>
+
+```json
+{
+  "schema_version": 1,
+  "id": "zelda64-recompiled",
+  "name": "Zelda 64: Recompiled",
+  "game_title": "The Legend of Zelda: Majora's Mask",
+  "platform": "N64",
+  "version": "1.2.2",
+  "mode": "standalone",
+  "requires_mmap_min_addr_zero": false,
+  "standalone": {
+    "binary_path": "./Zelda64Recompiled",
+    "working_dir": ".",
+    "launch_args": []
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><strong>Build from Source (Linux)</strong></summary>
+
+Install Tauri 2 system libraries (`webkit2gtk-4.1`, `gtk3`, `librsvg`, `patchelf`, Node.js 20+, Rust stable):
+
+```bash
+git clone https://github.com/no5tyle/hand-compiled.git
+cd hand-compiled
+npm ci
+
+# Development mode
+npm run tauri:dev
+
+# Run Rust unit tests (23 tests)
+cd src-tauri && cargo test
+
+# Package portable Linux AppImage
+./scripts/build-appimage.sh
+```
+
+</details>
+
+---
+
+## Branding
+
+Vector `.svg` sources and ready-to-upload `.png` files for Discord and documentation live in [`assets/branding/`](assets/branding/):
+
+| Asset | Dimensions | Usage |
+| :--- | :--- | :--- |
+| [`icon-512.png`](assets/branding/icon-512.png) / [`icon.svg`](assets/branding/icon.svg) | `512×512` | Discord Server Icon, GitHub Avatar, AppImage Icon |
+| [`discord-banner-1600x900.png`](assets/branding/discord-banner-1600x900.png) | `1600×900` | Discord Server Banner & Invite Background |
+| [`readme-banner-dark.png`](assets/branding/readme-banner-dark.png) / [`readme-banner-light.png`](assets/branding/readme-banner-light.png) | `1280×340` | Adaptive GitHub README Headers |
+
+---
 
 ## License
 
-Licensed under the [MIT License](LICENSE). Hand Compiled does not bundle third-party recompilers, BIOS files, or game assets; external recompiler tools and community ports remain subject to their respective upstream licenses.
+Licensed under the **[MIT License](LICENSE)**. External recompilers and community ports remain subject to their respective upstream licenses.
