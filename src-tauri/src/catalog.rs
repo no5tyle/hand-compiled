@@ -372,8 +372,29 @@ mod tests {
         assert!(ports.iter().any(|p| p.id == "opengoal-jak"));
 
         let scores = bundled_fallback_scores();
-        assert!(scores.ports.len() >= 15);
-        assert_eq!(scores.ports["zelda64-recompiled"].tier, "platinum");
+        assert_eq!(scores.scores_version, 1);
+
+        // Verify ScoresCatalog deserialization against an in-memory unit-test fixture
+        let fixture: ScoresCatalog = serde_json::from_str(
+            r#"{
+                "scores_version": 1,
+                "portal_url": "https://no5tyle.github.io/hand-compiled-catalog/",
+                "ports": {
+                    "zelda64-recompiled": {
+                        "port_id": "zelda64-recompiled",
+                        "tier": "platinum",
+                        "score": 100,
+                        "report_count": 1,
+                        "avg_fps": 60,
+                        "avg_tdp_watts": 8,
+                        "by_hardware": {},
+                        "reports": []
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(fixture.ports["zelda64-recompiled"].tier, "platinum");
     }
 
     #[test]

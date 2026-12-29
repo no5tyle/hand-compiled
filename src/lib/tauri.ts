@@ -772,64 +772,7 @@ export const api = {
       return {
         scores_version: 1,
         portal_url: "https://no5tyle.github.io/hand-compiled-catalog/",
-        ports: {
-          "zelda64-recompiled": {
-            port_id: "zelda64-recompiled",
-            tier: "platinum",
-            score: 100,
-            report_count: 3,
-            avg_fps: 90,
-            avg_tdp_watts: 8,
-            by_hardware: {
-              "Steam Deck OLED": {
-                tier: "platinum",
-                score: 100,
-                report_count: 1,
-                avg_fps: 90,
-                avg_tdp_watts: 7,
-              },
-            },
-            reports: [
-              {
-                hardware: "Steam Deck OLED",
-                os: "SteamOS",
-                rating: "platinum",
-                fps_avg: 90,
-                resolution: "1280x800",
-                tdp_watts: 7,
-                notes: "Locked 90 FPS at native 16:10 with RT64 Vulkan backend.",
-              },
-            ],
-          },
-          "unleashed-recompiled": {
-            port_id: "unleashed-recompiled",
-            tier: "gold",
-            score: 92,
-            report_count: 4,
-            avg_fps: 60,
-            avg_tdp_watts: 14,
-            by_hardware: {
-              "Steam Deck OLED": {
-                tier: "gold",
-                score: 85,
-                report_count: 1,
-                avg_fps: 60,
-                avg_tdp_watts: 13,
-              },
-            },
-            reports: [
-              {
-                hardware: "Steam Deck OLED",
-                os: "SteamOS",
-                rating: "gold",
-                fps_avg: 60,
-                resolution: "1280x800",
-                tdp_watts: 13,
-                notes: "Requires vm.mmap_min_addr=0. Runs 60 FPS across most stages.",
-              },
-            ],
-          },
-        },
+        ports: {},
       };
     }
     return invoke<ScoresCatalog>("get_port_scores");
