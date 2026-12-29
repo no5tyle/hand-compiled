@@ -2,6 +2,7 @@
   "name": "hand-compiled",
   "private": true,
   "version": "0.1.0",
+  "license": "MIT",
   "description": "Cross-distro Linux desktop and handheld Big Picture launcher for static game recompilations and CLI recompilers",
   "type": "module",
   "scripts": {

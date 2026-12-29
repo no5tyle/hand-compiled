@@ -47,3 +47,8 @@ cd src-tauri && cargo test
 chmod +x scripts/build-appimage.sh
 ./scripts/build-appimage.sh
 ```
+
+## License
+
+Licensed under the [MIT License](LICENSE). Hand Compiled does not bundle third-party recompilers, BIOS files, or game assets; external recompiler tools remain subject to their respective upstream licenses.
+

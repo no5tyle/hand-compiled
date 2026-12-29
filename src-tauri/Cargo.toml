@@ -3,6 +3,7 @@ name = "hand-compiled"
 version = "0.1.0"
 description = "Cross-distro Linux desktop and handheld launcher for game recompilations and CLI recompilers"
 authors = ["Hand Compiled Contributors"]
+license = "MIT"
 edition = "2021"
 
 [lib]
