@@ -26,6 +26,7 @@ import type {
   LauncherConfig,
   MmapStatus,
   RecompManifest,
+  ScaffoldedDirectories,
   ScoresCatalog,
   SettingsSection,
   SteamUserProfile,
@@ -55,6 +56,7 @@ export default function App() {
   const [selectedPortPlatform, setSelectedPortPlatform] = useState<string>("All");
 
   const [config, setConfig] = useState<LauncherConfig | null>(null);
+  const [userDirs, setUserDirs] = useState<ScaffoldedDirectories | null>(null);
   const [env, setEnv] = useState<SystemEnvironment | null>(null);
   const [mmap, setMmap] = useState<MmapStatus | null>(null);
   const [library, setLibrary] = useState<RecompManifest[]>([]);
@@ -137,18 +139,29 @@ export default function App() {
   );
 
   const refreshSystem = useCallback(async () => {
-    const [cfg, sysEnv, mmapRes, lib, portList, scoresData, statuses, profiles] =
-      await Promise.all([
-        api.getConfig(),
-        api.getSystemEnvironment(),
-        api.getMmapStatus(),
-        api.getLibrary(),
-        api.getGamePorts(),
-        api.getPortScores(),
-        api.getToolStatuses(),
-        api.getSteamProfiles(),
-      ]);
+    const [
+      cfg,
+      dirs,
+      sysEnv,
+      mmapRes,
+      lib,
+      portList,
+      scoresData,
+      statuses,
+      profiles,
+    ] = await Promise.all([
+      api.getConfig(),
+      api.getUserDirectories(),
+      api.getSystemEnvironment(),
+      api.getMmapStatus(),
+      api.getLibrary(),
+      api.getGamePorts(),
+      api.getPortScores(),
+      api.getToolStatuses(),
+      api.getSteamProfiles(),
+    ]);
     setConfig(cfg);
+    setUserDirs(dirs);
     setEnv(sysEnv);
     setMmap(mmapRes);
     setLibrary(lib);
@@ -212,10 +225,12 @@ export default function App() {
   const handleUpdateConfig = useCallback(async (next: LauncherConfig) => {
     const saved = await api.updateConfig(next);
     setConfig(saved);
-    const [sysEnv, profiles] = await Promise.all([
+    const [dirs, sysEnv, profiles] = await Promise.all([
+      api.getUserDirectories(),
       api.getSystemEnvironment(),
       api.getSteamProfiles(),
     ]);
+    setUserDirs(dirs);
     setEnv(sysEnv);
     setSteamProfiles(profiles);
   }, []);
@@ -301,9 +316,13 @@ export default function App() {
   }, [notify]);
 
   const handleInstallPort = useCallback(
-    async (recipe: GamePortRecipe, userAssetPath?: string) => {
+    async (
+      recipe: GamePortRecipe,
+      userAssetPath?: string,
+      userFiles?: Record<string, string>
+    ) => {
       try {
-        await api.installPortRecipe(recipe.id, userAssetPath);
+        await api.installPortRecipe(recipe.id, userAssetPath, userFiles);
         setActiveTab("console");
         notify(`Installing ${recipe.name}...`, "info");
       } catch (err) {
@@ -707,16 +726,20 @@ export default function App() {
               setSettingsSection("system");
               setActiveTab("settings");
             }}
-            onPickAsset={({ directory, title, extensions }) =>
-              api.pickPath({
+            onPickAsset={async ({ directory, title, extensions, defaultDirToken }) => {
+              const resolvedDefault = defaultDirToken
+                ? await api.resolveUserFolderToken(defaultDirToken).catch(() => null)
+                : userDirs?.roms ?? null;
+              return api.pickPath({
                 directory,
                 title,
+                defaultPath: resolvedDefault,
                 filters:
                   !directory && extensions && extensions.length > 0
                     ? [{ name: "Game Assets", extensions }]
                     : undefined,
-              })
-            }
+              });
+            }}
           />
         )}
 
@@ -749,9 +772,16 @@ export default function App() {
                 tags: [tool.platform, "Recomp"],
               })
             }
-            onPickPath={(kind, title) =>
-              api.pickPath({ directory: kind === "directory", title })
-            }
+            onPickPath={async (kind, title, defaultDirToken) => {
+              const resolvedDefault = defaultDirToken
+                ? await api.resolveUserFolderToken(defaultDirToken).catch(() => null)
+                : null;
+              return api.pickPath({
+                directory: kind === "directory",
+                title,
+                defaultPath: resolvedDefault,
+              });
+            }}
           />
         )}
 
@@ -787,11 +817,19 @@ export default function App() {
             env={env}
             mmap={mmap}
             config={config}
+            userDirs={userDirs}
             steamProfiles={steamProfiles}
             fixingMmap={fixingMmap}
             onFixMmap={handleFixMmap}
             onRefreshSystem={refreshSystem}
             onUpdateConfig={handleUpdateConfig}
+            onPickUserDataRoot={() =>
+              api.pickPath({
+                directory: true,
+                title: "Select Hand Compiled User Files Root Folder",
+                defaultPath: userDirs?.root ?? null,
+              })
+            }
           />
         )}
 

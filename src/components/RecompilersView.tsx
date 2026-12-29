@@ -36,7 +36,11 @@ interface RecompilersViewProps {
   onSyncCatalog: () => void;
   onAddCustomRecompiler: (manifest: RecompManifest) => Promise<void>;
   onInjectCompiledOutput: (tool: RecompManifest, expectedBinary: string) => void;
-  onPickPath: (kind: "directory" | "file", title: string) => Promise<string | null>;
+  onPickPath: (
+    kind: "directory" | "file",
+    title: string,
+    defaultDirToken?: string | null
+  ) => Promise<string | null>;
 }
 
 const PLATFORM_ORDER = [
@@ -395,15 +399,22 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
                   const inputId = `recomp-${activeTool.id}-${field.key}`;
                   return (
                     <div key={field.key} className="space-y-1.5">
-                      <label
-                        htmlFor={inputId}
-                        className="block text-xs font-medium text-neutral-700 dark:text-neutral-300"
-                      >
-                        {field.label}
-                        {field.required && (
-                          <span className="ml-0.5 text-red-600 dark:text-red-400">*</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor={inputId}
+                          className="block text-xs font-medium text-neutral-700 dark:text-neutral-300"
+                        >
+                          {field.label}
+                          {field.required && (
+                            <span className="ml-0.5 text-red-600 dark:text-red-400">*</span>
+                          )}
+                        </label>
+                        {field.default_dir && (
+                          <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
+                            {field.default_dir}
+                          </span>
                         )}
-                      </label>
+                      </div>
                       <div className="flex gap-2">
                         <input
                           id={inputId}
@@ -420,7 +431,8 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
                             onClick={async () => {
                               const picked = await onPickPath(
                                 field.kind === "directory" ? "directory" : "file",
-                                `Select ${field.label}`
+                                `Select ${field.label}`,
+                                field.default_dir
                               );
                               if (picked) {
                                 onUpdateInput(activeTool.id, field.key, picked);

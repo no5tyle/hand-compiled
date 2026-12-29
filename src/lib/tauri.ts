@@ -16,6 +16,7 @@ import type {
   MmapApplyResult,
   MmapStatus,
   RecompManifest,
+  ScaffoldedDirectories,
   ScoresCatalog,
   SteamInjectResult,
   SteamShortcutRequest,
@@ -49,6 +50,7 @@ let mockConfig: LauncherConfig = {
   force_distrobox: false,
   library_dirs: ["~/.local/share/hand-compiled/recomps"],
   default_output_dir: "~/.local/share/hand-compiled/compiled",
+  user_data_root: "~/HandCompiled",
   steam_userdata_dir: null,
   preferred_steam_user_id: "102938475",
   steamgriddb_api_key: null,
@@ -710,6 +712,48 @@ export const api = {
     return invoke<LauncherConfig>("update_config", { newConfig });
   },
 
+  async getUserDirectories(): Promise<ScaffoldedDirectories> {
+    if (!isTauriRuntime()) {
+      const root = mockConfig.user_data_root || "~/HandCompiled";
+      return {
+        root,
+        roms: `${root}/roms`,
+        bios: `${root}/bios`,
+        keys: `${root}/keys`,
+        firmware: `${root}/firmware`,
+        saves: `${root}/saves`,
+        mods: `${root}/mods`,
+        tokens: {
+          $ROMS: `${root}/roms`,
+          $ROM: `${root}/roms`,
+          $BIOS: `${root}/bios`,
+          $KEYS: `${root}/keys`,
+          $FIRMWARE: `${root}/firmware`,
+          $SAVES: `${root}/saves`,
+          $MODS: `${root}/mods`,
+        },
+      };
+    }
+    return invoke<ScaffoldedDirectories>("get_user_directories");
+  },
+
+  async resolveUserFolderToken(tokenPath: string): Promise<string> {
+    if (!isTauriRuntime()) {
+      const dirs = await api.getUserDirectories();
+      const [tok, ...rest] = tokenPath.split("/");
+      const base = dirs.tokens[tok] || dirs.root;
+      return rest.length > 0 ? `${base}/${rest.join("/")}` : base;
+    }
+    return invoke<string>("resolve_user_folder_token", { tokenPath });
+  },
+
+  async detectPortRequiredFiles(portId: string): Promise<Record<string, string>> {
+    if (!isTauriRuntime()) {
+      return {};
+    }
+    return invoke<Record<string, string>>("detect_port_required_files", { portId });
+  },
+
   async getSystemEnvironment(): Promise<SystemEnvironment> {
     if (!isTauriRuntime()) {
       return {
@@ -820,7 +864,8 @@ export const api = {
 
   async installPortRecipe(
     portId: string,
-    userAssetPath?: string | null
+    userAssetPath?: string | null,
+    userFiles?: Record<string, string>
   ): Promise<string> {
     if (!isTauriRuntime()) {
       const recipe = mockPorts.find((p) => p.id === portId);
@@ -863,6 +908,7 @@ export const api = {
     return invoke<string>("install_port_recipe", {
       portId,
       userAssetPath: userAssetPath ?? null,
+      userFiles: userFiles ?? {},
     });
   },
 
@@ -1194,15 +1240,22 @@ export const api = {
   async pickPath(options: {
     directory?: boolean;
     title?: string;
+    defaultPath?: string | null;
     filters?: Array<{ name: string; extensions: string[] }>;
   }): Promise<string | null> {
     if (!isTauriRuntime()) {
-      return window.prompt(options.title || "Enter path:") || null;
+      return (
+        window.prompt(
+          options.title || "Enter path:",
+          options.defaultPath || ""
+        ) || null
+      );
     }
     const result = await open({
       directory: options.directory ?? false,
       multiple: false,
       title: options.title,
+      defaultPath: options.defaultPath || undefined,
       filters: options.filters,
     });
     if (typeof result === "string") return result;

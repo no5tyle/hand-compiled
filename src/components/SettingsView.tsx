@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import {
   Check,
   Copy,
+  FolderSearch,
   Gamepad2,
   HardDrive,
   Monitor,
@@ -14,6 +15,7 @@ import {
 import type {
   LauncherConfig,
   MmapStatus,
+  ScaffoldedDirectories,
   SettingsSection,
   SteamUserProfile,
   SystemEnvironment,
@@ -26,11 +28,13 @@ interface SettingsViewProps {
   env: SystemEnvironment | null;
   mmap: MmapStatus | null;
   config: LauncherConfig | null;
+  userDirs: ScaffoldedDirectories | null;
   steamProfiles: SteamUserProfile[];
   fixingMmap: boolean;
   onFixMmap: () => void;
   onRefreshSystem: () => void;
   onUpdateConfig: (next: LauncherConfig) => Promise<void>;
+  onPickUserDataRoot: () => Promise<string | null>;
 }
 
 function Switch({
@@ -85,11 +89,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   env,
   mmap,
   config,
+  userDirs,
   steamProfiles,
   fixingMmap,
   onFixMmap,
   onRefreshSystem,
   onUpdateConfig,
+  onPickUserDataRoot,
 }) => {
   const [copied, setCopied] = useState(false);
   const showAdvanced = Boolean(config?.show_advanced_settings);
@@ -264,6 +270,67 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             <div className="space-y-4 border-t border-neutral-200 pt-5 dark:border-neutral-800">
+              <div className="space-y-2">
+                <label
+                  htmlFor="settings-user-data-root"
+                  className="block text-xs font-medium text-neutral-700 dark:text-neutral-300"
+                >
+                  User game files root folder (scaffolded automatically)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="settings-user-data-root"
+                    value={config.user_data_root}
+                    onChange={(e) =>
+                      onUpdateConfig({
+                        ...config,
+                        user_data_root: e.target.value,
+                      })
+                    }
+                    className="flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 font-mono text-xs text-neutral-900 focus:border-blue-600 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const picked = await onPickUserDataRoot();
+                      if (picked) {
+                        onUpdateConfig({ ...config, user_data_root: picked });
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                  >
+                    <FolderSearch className="h-3.5 w-3.5" />
+                    Browse
+                  </button>
+                </div>
+                {userDirs && (
+                  <div className="grid grid-cols-1 gap-1.5 pt-1 sm:grid-cols-2">
+                    {(
+                      [
+                        ["$ROMS", userDirs.roms],
+                        ["$BIOS", userDirs.bios],
+                        ["$KEYS", userDirs.keys],
+                        ["$FIRMWARE", userDirs.firmware],
+                        ["$SAVES", userDirs.saves],
+                        ["$MODS", userDirs.mods],
+                      ] as const
+                    ).map(([token, dirPath]) => (
+                      <div
+                        key={token}
+                        className="flex items-center justify-between gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-1.5 text-[11px] dark:border-neutral-800 dark:bg-neutral-900/60"
+                      >
+                        <span className="font-mono font-semibold text-neutral-800 dark:text-neutral-200">
+                          {token}
+                        </span>
+                        <span className="truncate font-mono text-[10px] text-neutral-500 dark:text-neutral-400">
+                          {dirPath}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <div>
                 <label
                   htmlFor="settings-default-out"

@@ -27,6 +27,7 @@ export interface RecompilerInputField {
   key: string;
   label: string;
   kind: InputFieldKind;
+  default_dir?: string | null;
   placeholder: string;
   default_value: string;
   required: boolean;
@@ -137,6 +138,17 @@ export interface RecompManifest {
   manifest_path?: string | null;
 }
 
+export interface ScaffoldedDirectories {
+  root: string;
+  roms: string;
+  bios: string;
+  keys: string;
+  firmware: string;
+  saves: string;
+  mods: string;
+  tokens: Record<string, string>;
+}
+
 export interface LauncherConfig {
   theme: ThemePreference;
   show_advanced_settings: boolean;
@@ -144,6 +156,7 @@ export interface LauncherConfig {
   force_distrobox: boolean;
   library_dirs: string[];
   default_output_dir: string;
+  user_data_root: string;
   steam_userdata_dir?: string | null;
   preferred_steam_user_id?: string | null;
   steamgriddb_api_key?: string | null;
@@ -234,6 +247,17 @@ export type PortInstallStrategy =
   | "github_release_flatpak"
   | "build_recipe";
 
+export interface PortRequiredFile {
+  id: string;
+  label: string;
+  kind: "file" | "directory";
+  default_dir: string;
+  extensions: string[];
+  target_filename?: string | null;
+  required: boolean;
+  help_text?: string | null;
+}
+
 export interface PortAssetPrompt {
   label: string;
   kind: "file" | "directory";
@@ -265,6 +289,7 @@ export interface GamePortRecipe {
   requires_mmap_min_addr_zero: boolean;
   tags: string[];
   dependencies?: EntryDependencies;
+  required_files?: PortRequiredFile[];
   asset_prompt?: PortAssetPrompt | null;
   install: PortInstallSpec;
 }

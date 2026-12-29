@@ -288,6 +288,7 @@ pub async fn install_game_port(
     app: AppHandle,
     recipe: GamePortRecipe,
     user_asset_path: Option<String>,
+    user_files: HashMap<String, String>,
     env_info: SystemEnvironment,
     cfg: LauncherConfig,
 ) -> Result<String, String> {
@@ -323,6 +324,7 @@ pub async fn install_game_port(
             &jid,
             &recipe,
             user_asset_path.as_deref(),
+            &user_files,
             &env_info,
             &cfg,
         )
@@ -385,6 +387,7 @@ async fn run_port_install_pipeline(
     job_id: &str,
     recipe: &GamePortRecipe,
     user_asset_path: Option<&str>,
+    user_files: &HashMap<String, String>,
     env_info: &SystemEnvironment,
     cfg: &LauncherConfig,
 ) -> Result<(RecompManifest, String), String> {
@@ -392,33 +395,73 @@ async fn run_port_install_pipeline(
     fs::create_dir_all(&install_dir)
         .map_err(|e| format!("Failed to create {}: {e}", install_dir.display()))?;
 
-    // Copy optional user ROM / asset file into install directory so the port finds it immediately
-    if let Some(asset_raw) = user_asset_path.filter(|s| !s.trim().is_empty()) {
-        let expanded = shellexpand::tilde(asset_raw).into_owned();
-        let src = Path::new(&expanded);
-        if src.is_file() {
-            let dest_name = recipe
-                .asset_prompt
-                .as_ref()
-                .and_then(|p| p.target_filename.clone())
-                .or_else(|| {
-                    src.file_name()
-                        .and_then(|n| n.to_str())
-                        .map(|s| s.to_string())
-                })
-                .unwrap_or_else(|| "game_rom".to_string());
-            let dest = install_dir.join(&dest_name);
-            if let Some(parent) = dest.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Failed to create asset dir {}: {e}", parent.display()))?;
+    // Copy any provided required_files with file kind (except key files) into install_dir for prebuilt releases
+    if recipe.install.strategy != PortInstallStrategy::BuildRecipe {
+        let mut copied_any = false;
+        for rf in &recipe.required_files {
+            if let Some(raw_path) = user_files.get(&rf.id).filter(|s| !s.trim().is_empty()) {
+                let expanded = shellexpand::tilde(raw_path).into_owned();
+                let src = Path::new(&expanded);
+                if src.is_file() {
+                    let dest_name = rf
+                        .target_filename
+                        .clone()
+                        .or_else(|| {
+                            src.file_name()
+                                .and_then(|n| n.to_str())
+                                .map(|s| s.to_string())
+                        })
+                        .unwrap_or_else(|| rf.id.clone());
+                    let dest = install_dir.join(&dest_name);
+                    if let Some(parent) = dest.parent() {
+                        fs::create_dir_all(parent).map_err(|e| {
+                            format!("Failed to create asset dir {}: {e}", parent.display())
+                        })?;
+                    }
+                    emit_log(
+                        app,
+                        job_id,
+                        "stdout",
+                        format!("Copying {} -> {}", rf.label, dest.display()),
+                    );
+                    fs::copy(src, &dest)
+                        .map_err(|e| format!("Failed to copy '{}': {e}", rf.label))?;
+                    copied_any = true;
+                }
             }
-            emit_log(
-                app,
-                job_id,
-                "stdout",
-                format!("Copying user asset '{}' -> {}", src.display(), dest.display()),
-            );
-            fs::copy(src, &dest).map_err(|e| format!("Failed to copy user asset: {e}"))?;
+        }
+
+        // Backwards-compatible fallback for single user_asset_path
+        if !copied_any {
+            if let Some(asset_raw) = user_asset_path.filter(|s| !s.trim().is_empty()) {
+                let expanded = shellexpand::tilde(asset_raw).into_owned();
+                let src = Path::new(&expanded);
+                if src.is_file() {
+                    let dest_name = recipe
+                        .asset_prompt
+                        .as_ref()
+                        .and_then(|p| p.target_filename.clone())
+                        .or_else(|| {
+                            src.file_name()
+                                .and_then(|n| n.to_str())
+                                .map(|s| s.to_string())
+                        })
+                        .unwrap_or_else(|| "game_rom".to_string());
+                    let dest = install_dir.join(&dest_name);
+                    if let Some(parent) = dest.parent() {
+                        fs::create_dir_all(parent).map_err(|e| {
+                            format!("Failed to create asset dir {}: {e}", parent.display())
+                        })?;
+                    }
+                    emit_log(
+                        app,
+                        job_id,
+                        "stdout",
+                        format!("Copying user asset '{}' -> {}", src.display(), dest.display()),
+                    );
+                    fs::copy(src, &dest).map_err(|e| format!("Failed to copy user asset: {e}"))?;
+                }
+            }
         }
     }
 
@@ -584,13 +627,29 @@ async fn run_port_install_pipeline(
                 format!("cd '{}'", build_dir.display()),
             ]);
 
-            let asset_val = user_asset_path
+            let primary_asset = user_asset_path
+                .filter(|s| !s.trim().is_empty())
                 .map(|p| shellexpand::tilde(p).into_owned())
+                .or_else(|| {
+                    recipe
+                        .required_files
+                        .first()
+                        .and_then(|rf| user_files.get(&rf.id))
+                        .map(|p| shellexpand::tilde(p).into_owned())
+                })
                 .unwrap_or_default();
+
             for step in &recipe.install.build_steps {
-                let rendered = step
+                let mut rendered = step
                     .replace("{output_dir}", &install_dir.to_string_lossy())
-                    .replace("{asset_path}", &asset_val);
+                    .replace("{asset_path}", &primary_asset);
+                for rf in &recipe.required_files {
+                    let val = user_files
+                        .get(&rf.id)
+                        .map(|p| shellexpand::tilde(p).into_owned())
+                        .unwrap_or_default();
+                    rendered = rendered.replace(&format!("{{file:{}}}", rf.id), &val);
+                }
                 script_lines.push(rendered);
             }
 

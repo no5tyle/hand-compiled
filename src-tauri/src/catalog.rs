@@ -83,6 +83,22 @@ pub enum PortInstallStrategy {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortRequiredFile {
+    pub id: String,
+    pub label: String,
+    pub kind: String, // "file" | "directory"
+    pub default_dir: String, // e.g. "$ROMS/switch", "$KEYS", "$FIRMWARE/switch", "$BIOS"
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    #[serde(default)]
+    pub target_filename: Option<String>,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub help_text: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PortAssetPrompt {
     pub label: String,
     pub kind: String, // "file" | "directory"
@@ -131,6 +147,8 @@ pub struct GamePortRecipe {
     pub tags: Vec<String>,
     #[serde(default)]
     pub dependencies: EntryDependencies,
+    #[serde(default)]
+    pub required_files: Vec<PortRequiredFile>,
     #[serde(default)]
     pub asset_prompt: Option<PortAssetPrompt>,
     pub install: PortInstallSpec,

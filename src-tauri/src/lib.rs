@@ -8,6 +8,7 @@ pub mod ports;
 pub mod runner;
 pub mod steam_grid;
 pub mod steam_vdf;
+pub mod storage;
 pub mod sysctl;
 
 use std::collections::HashMap;
@@ -38,6 +39,10 @@ use crate::steam_vdf::{
     compute_steam_shortcut_appid, discover_steam_profiles, inject_shortcut_into_vdf,
     SteamInjectResult, SteamShortcutRequest, SteamUserProfile,
 };
+use crate::storage::{
+    detect_prefilled_required_files, resolve_folder_token, scaffold_user_directories,
+    ScaffoldedDirectories,
+};
 use crate::sysctl::{apply_mmap_min_addr_zero, check_mmap_min_addr, MmapApplyResult, MmapStatus};
 
 pub struct AppState {
@@ -56,9 +61,44 @@ async fn update_config(
     new_config: LauncherConfig,
 ) -> Result<LauncherConfig, String> {
     save_config(&new_config)?;
+    let _ = scaffold_user_directories(&new_config.user_data_root);
     let mut guard = state.config.lock().await;
     *guard = new_config.clone();
     Ok(new_config)
+}
+
+#[tauri::command]
+async fn get_user_directories(
+    state: State<'_, AppState>,
+) -> Result<ScaffoldedDirectories, String> {
+    let cfg = state.config.lock().await.clone();
+    scaffold_user_directories(&cfg.user_data_root)
+}
+
+#[tauri::command]
+async fn resolve_user_folder_token(
+    state: State<'_, AppState>,
+    token_path: String,
+) -> Result<String, String> {
+    let cfg = state.config.lock().await.clone();
+    let dirs = scaffold_user_directories(&cfg.user_data_root)?;
+    Ok(resolve_folder_token(&token_path, &dirs)
+        .to_string_lossy()
+        .to_string())
+}
+
+#[tauri::command]
+async fn detect_port_required_files(
+    state: State<'_, AppState>,
+    port_id: String,
+) -> Result<HashMap<String, String>, String> {
+    let cfg = state.config.lock().await.clone();
+    let dirs = scaffold_user_directories(&cfg.user_data_root)?;
+    let ports = load_cached_or_fallback_ports();
+    let Some(port) = ports.into_iter().find(|p| p.id == port_id) else {
+        return Ok(HashMap::new());
+    };
+    Ok(detect_prefilled_required_files(&port.required_files, &dirs))
 }
 
 #[tauri::command]
@@ -149,6 +189,7 @@ async fn install_port_recipe(
     state: State<'_, AppState>,
     port_id: String,
     user_asset_path: Option<String>,
+    user_files: Option<HashMap<String, String>>,
 ) -> Result<String, String> {
     let cfg = state.config.lock().await.clone();
     let ports = load_cached_or_fallback_ports();
@@ -158,7 +199,15 @@ async fn install_port_recipe(
         .ok_or_else(|| format!("Port recipe '{port_id}' not found"))?;
     let env_info = detect_environment(&cfg.distrobox_container);
 
-    install_game_port(app, recipe, user_asset_path, env_info, cfg).await
+    install_game_port(
+        app,
+        recipe,
+        user_asset_path,
+        user_files.unwrap_or_default(),
+        env_info,
+        cfg,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -396,6 +445,8 @@ async fn fetch_game_artwork(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let initial_config = load_config();
+    // Automatically scaffold ~/HandCompiled/{roms,bios,keys,firmware,saves,mods} on first launch/install
+    let _ = scaffold_user_directories(&initial_config.user_data_root);
     let state = AppState {
         config: Mutex::new(initial_config),
         jobs: Arc::new(JobManager::default()),
@@ -407,6 +458,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             update_config,
+            get_user_directories,
+            resolve_user_folder_token,
+            detect_port_required_files,
             get_system_environment,
             get_library,
             sync_recompiler_catalog,

@@ -47,6 +47,8 @@ pub struct RecompilerInputField {
     pub label: String,
     pub kind: InputFieldKind,
     #[serde(default)]
+    pub default_dir: Option<String>,
+    #[serde(default)]
     pub placeholder: String,
     #[serde(default)]
     pub default_value: String,

@@ -31,6 +31,8 @@ pub struct LauncherConfig {
     pub library_dirs: Vec<String>,
     /// Default output directory for CLI recompilers like Switch2RECOMP
     pub default_output_dir: String,
+    /// Root directory where standard user folders (roms, bios, keys, firmware, saves, mods) are scaffolded
+    pub user_data_root: String,
     /// Optional custom Steam userdata directory override
     pub steam_userdata_dir: Option<String>,
     /// Preferred Steam user ID inside userdata/<id>/config/shortcuts.vdf
@@ -48,6 +50,7 @@ impl Default for LauncherConfig {
         let data_dir = default_data_dir();
         let recomps_dir = data_dir.join("recomps");
         let output_dir = data_dir.join("compiled");
+        let user_root = crate::storage::default_user_data_root();
 
         Self {
             theme: ThemePreference::System,
@@ -56,6 +59,7 @@ impl Default for LauncherConfig {
             force_distrobox: false,
             library_dirs: vec![recomps_dir.to_string_lossy().to_string()],
             default_output_dir: output_dir.to_string_lossy().to_string(),
+            user_data_root: user_root.to_string_lossy().to_string(),
             steam_userdata_dir: None,
             preferred_steam_user_id: None,
             steamgriddb_api_key: None,

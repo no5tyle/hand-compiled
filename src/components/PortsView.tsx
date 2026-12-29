@@ -1,15 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  CheckCircle2,
   Download,
   ExternalLink,
   FolderSearch,
   Play,
   RefreshCw,
 } from "lucide-react";
+import { api } from "../lib/tauri";
 import type {
   GamePortRecipe,
   MmapStatus,
+  PortRequiredFile,
   RecompManifest,
   ScoresCatalog,
   SystemEnvironment,
@@ -28,13 +31,18 @@ interface PortsViewProps {
   onSelectPlatform: (platform: string) => void;
   syncingCatalog: boolean;
   onSyncCatalog: () => void;
-  onInstallPort: (recipe: GamePortRecipe, userAssetPath?: string) => void;
+  onInstallPort: (
+    recipe: GamePortRecipe,
+    userAssetPath?: string,
+    userFiles?: Record<string, string>
+  ) => void;
   onOpenInstalledGame: (manifestId: string) => void;
   onGoToLinuxSettings: () => void;
   onPickAsset: (options: {
     directory: boolean;
     title: string;
     extensions?: string[];
+    defaultDirToken?: string | null;
   }) => Promise<string | null>;
 }
 
@@ -72,7 +80,15 @@ export const PortsView: React.FC<PortsViewProps> = ({
   onGoToLinuxSettings,
   onPickAsset,
 }) => {
-  const [assetPaths, setAssetPaths] = useState<Record<string, string>>({});
+  const [portFiles, setPortFiles] = useState<
+    Record<string, Record<string, string>>
+  >({});
+  const [autoDetectedByPort, setAutoDetectedByPort] = useState<
+    Record<string, Record<string, boolean>>
+  >({});
+  const [missingRequiredError, setMissingRequiredError] = useState<string | null>(
+    null
+  );
   const listRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const availablePlatforms = useMemo(() => {
@@ -112,7 +128,80 @@ export const PortsView: React.FC<PortsViewProps> = ({
     activeScore && env?.hardware_profile
       ? activeScore.by_hardware[env.hardware_profile] ?? null
       : null;
-  const currentAssetPath = activePort ? assetPaths[activePort.id] ?? "" : "";
+
+  const activeRequiredFiles: PortRequiredFile[] = useMemo(() => {
+    if (!activePort) return [];
+    if (activePort.required_files && activePort.required_files.length > 0) {
+      return activePort.required_files;
+    }
+    if (activePort.asset_prompt) {
+      const slug = activePort.platform.toLowerCase().replace(/\s+/g, "");
+      return [
+        {
+          id: "primary_asset",
+          label: activePort.asset_prompt.label,
+          kind: activePort.asset_prompt.kind,
+          default_dir: `$ROMS/${slug}`,
+          extensions: activePort.asset_prompt.extensions,
+          target_filename: activePort.asset_prompt.target_filename ?? null,
+          required: activePort.asset_prompt.required,
+          help_text: activePort.asset_prompt.help_text ?? null,
+        },
+      ];
+    }
+    return [];
+  }, [activePort]);
+
+  const activePortFiles = activePort ? portFiles[activePort.id] || {} : {};
+  const activeAutoDetected = activePort
+    ? autoDetectedByPort[activePort.id] || {}
+    : {};
+
+  useEffect(() => {
+    setMissingRequiredError(null);
+    if (!activePort) return;
+    let active = true;
+    api
+      .detectPortRequiredFiles(activePort.id)
+      .then((detected) => {
+        if (!active || Object.keys(detected).length === 0) return;
+        setPortFiles((prev) => {
+          const existing = prev[activePort.id] || {};
+          const merged = { ...existing };
+          for (const [k, v] of Object.entries(detected)) {
+            if (!merged[k]) merged[k] = v;
+          }
+          return { ...prev, [activePort.id]: merged };
+        });
+        setAutoDetectedByPort((prev) => {
+          const flags: Record<string, boolean> = {};
+          for (const k of Object.keys(detected)) flags[k] = true;
+          return { ...prev, [activePort.id]: flags };
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [activePort?.id]);
+
+  const updatePortFileValue = (portId: string, fileId: string, value: string) => {
+    setMissingRequiredError(null);
+    setPortFiles((prev) => ({
+      ...prev,
+      [portId]: {
+        ...(prev[portId] || {}),
+        [fileId]: value,
+      },
+    }));
+    setAutoDetectedByPort((prev) => ({
+      ...prev,
+      [portId]: {
+        ...(prev[portId] || {}),
+        [fileId]: false,
+      },
+    }));
+  };
 
   const submitReportUrl = activePort
     ? `https://github.com/no5tyle/hand-compiled-catalog/issues/new?template=performance-report.yml&port_id=${encodeURIComponent(
@@ -392,78 +481,130 @@ export const PortsView: React.FC<PortsViewProps> = ({
                 dependencies={activePort.dependencies}
               />
 
-              {/* User ROM / Game Dump Picker */}
-              {activePort.asset_prompt && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor={`port-asset-${activePort.id}`}
-                    className="block text-xs font-medium text-neutral-700 dark:text-neutral-300"
-                  >
-                    {activePort.asset_prompt.label}
-                    {activePort.asset_prompt.required && (
-                      <span className="ml-0.5 text-red-600 dark:text-red-400">*</span>
-                    )}
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      id={`port-asset-${activePort.id}`}
-                      value={currentAssetPath}
-                      onChange={(e) =>
-                        setAssetPaths((prev) => ({
-                          ...prev,
-                          [activePort.id]: e.target.value,
-                        }))
-                      }
-                      placeholder={
-                        activePort.asset_prompt.kind === "directory"
-                          ? "/home/deck/Games/DumpFolder"
-                          : "/home/deck/Games/game.z64"
-                      }
-                      className="flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 font-mono text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-blue-600 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-                    />
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const picked = await onPickAsset({
-                          directory: activePort.asset_prompt!.kind === "directory",
-                          title: `Select ${activePort.asset_prompt!.label}`,
-                          extensions: activePort.asset_prompt!.extensions,
-                        });
-                        if (picked) {
-                          setAssetPaths((prev) => ({
-                            ...prev,
-                            [activePort.id]: picked,
-                          }));
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
-                    >
-                      <FolderSearch className="h-3.5 w-3.5" />
-                      Browse
-                    </button>
-                  </div>
-                  {activePort.asset_prompt.help_text && (
-                    <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                      {activePort.asset_prompt.help_text}
+              {/* Required & Optional User Files (defaulting to scaffolded $ROMS / $KEYS / $FIRMWARE / $BIOS folders) */}
+              {activeRequiredFiles.length > 0 && (
+                <div className="space-y-3">
+                  {activeRequiredFiles.map((rf) => {
+                    const val = activePortFiles[rf.id] ?? "";
+                    const wasAutoDetected = Boolean(activeAutoDetected[rf.id] && val);
+                    return (
+                      <div key={rf.id} className="space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label
+                            htmlFor={`port-file-${activePort.id}-${rf.id}`}
+                            className="block text-xs font-medium text-neutral-700 dark:text-neutral-300"
+                          >
+                            {rf.label}
+                            {rf.required && (
+                              <span className="ml-0.5 text-red-600 dark:text-red-400">
+                                *
+                              </span>
+                            )}
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            {wasAutoDetected && (
+                              <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
+                                <CheckCircle2 className="h-3 w-3" />
+                                Found in {rf.default_dir}
+                              </span>
+                            )}
+                            <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
+                              {rf.default_dir}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex gap-2">
+                          <input
+                            id={`port-file-${activePort.id}-${rf.id}`}
+                            value={val}
+                            onChange={(e) =>
+                              updatePortFileValue(
+                                activePort.id,
+                                rf.id,
+                                e.target.value
+                              )
+                            }
+                            placeholder={
+                              rf.target_filename
+                                ? `${rf.default_dir}/${rf.target_filename}`
+                                : rf.kind === "directory"
+                                ? `${rf.default_dir}/...`
+                                : `${rf.default_dir}/file`
+                            }
+                            className="flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 font-mono text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-blue-600 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const picked = await onPickAsset({
+                                directory: rf.kind === "directory",
+                                title: `Select ${rf.label}`,
+                                extensions: rf.extensions,
+                                defaultDirToken: rf.default_dir,
+                              });
+                              if (picked) {
+                                updatePortFileValue(activePort.id, rf.id, picked);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                          >
+                            <FolderSearch className="h-3.5 w-3.5" />
+                            Browse
+                          </button>
+                        </div>
+                        {rf.help_text && (
+                          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                            {rf.help_text}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {missingRequiredError && (
+                    <p className="text-xs font-medium text-red-700 dark:text-red-400">
+                      {missingRequiredError}
                     </p>
                   )}
                 </div>
               )}
 
               <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3.5 text-xs text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900/50 dark:text-neutral-400">
-                Hand Compiled downloads the official upstream Linux release directly from{" "}
+                Hand Compiled{" "}
+                {activePort.install.strategy === "build_recipe"
+                  ? "builds from the official upstream repository at"
+                  : "downloads the official upstream Linux release directly from"}{" "}
                 <span className="font-mono text-neutral-800 dark:text-neutral-200">
                   {activePort.repo_url.replace("https://github.com/", "")}
                 </span>
-                , generates <code className="font-mono">recomplauncher.json</code>, and registers it in your Library. You supply your own legally dumped game files.
+                , generates <code className="font-mono">recomplauncher.json</code>, and registers it in your Library. Clicking Browse opens the default scaffolded folder, and you can navigate anywhere else.
               </div>
 
               <div className="mt-auto flex flex-wrap items-center gap-2.5 pt-2">
                 <button
                   type="button"
-                  onClick={() =>
-                    onInstallPort(activePort, currentAssetPath.trim() || undefined)
-                  }
+                  onClick={() => {
+                    const missing = activeRequiredFiles.filter(
+                      (rf) => rf.required && !(activePortFiles[rf.id] || "").trim()
+                    );
+                    if (missing.length > 0) {
+                      setMissingRequiredError(
+                        `Please select required file(s): ${missing
+                          .map((m) => m.label)
+                          .join(", ")}`
+                      );
+                      return;
+                    }
+                    const cleanedFiles: Record<string, string> = {};
+                    for (const [k, v] of Object.entries(activePortFiles)) {
+                      if (v.trim()) cleanedFiles[k] = v.trim();
+                    }
+                    const primary =
+                      activeRequiredFiles[0]
+                        ? cleanedFiles[activeRequiredFiles[0].id]
+                        : undefined;
+                    onInstallPort(activePort, primary, cleanedFiles);
+                  }}
                   className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-blue-700 active:bg-blue-800"
                 >
                   <Download className="h-4 w-4" />
