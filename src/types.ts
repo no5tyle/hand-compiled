@@ -101,6 +101,7 @@ export interface SystemEnvironment {
   distro_name: string;
   distro_id: string;
   variant_id?: string | null;
+  hardware_profile: string;
   is_immutable: boolean;
   immutable_reasons: string[];
   has_distrobox: boolean;
@@ -204,12 +205,51 @@ export interface GamePortRecipe {
   install: PortInstallSpec;
 }
 
+export interface PerformanceReport {
+  hardware: string;
+  os: string;
+  gpu?: string | null;
+  rating: string;
+  fps_avg?: number | null;
+  resolution?: string | null;
+  tdp_watts?: number | null;
+  notes?: string | null;
+  verified_version?: string | null;
+  date?: string | null;
+}
+
+export interface HardwareScoreSummary {
+  tier: string;
+  score: number;
+  report_count: number;
+  avg_fps?: number | null;
+  avg_tdp_watts?: number | null;
+}
+
+export interface PortScoreSummary {
+  port_id: string;
+  tier: string;
+  score: number;
+  report_count: number;
+  avg_fps?: number | null;
+  avg_tdp_watts?: number | null;
+  by_hardware: Record<string, HardwareScoreSummary>;
+  reports: PerformanceReport[];
+}
+
+export interface ScoresCatalog {
+  scores_version: number;
+  portal_url?: string | null;
+  ports: Record<string, PortScoreSummary>;
+}
+
 export interface CatalogSyncResult {
   source_url: string;
   recompiler_count: number;
   port_count: number;
   updated_library: RecompManifest[];
   updated_ports: GamePortRecipe[];
+  updated_scores: ScoresCatalog;
 }
 
 export interface JobStartedEvent {

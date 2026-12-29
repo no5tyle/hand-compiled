@@ -16,7 +16,8 @@ use tauri::{AppHandle, State};
 use tokio::sync::Mutex;
 
 use crate::catalog::{
-    load_cached_or_fallback_ports, sync_remote_catalog, CatalogSyncResult, GamePortRecipe,
+    load_cached_or_fallback_ports, load_cached_or_fallback_scores, sync_remote_catalog,
+    CatalogSyncResult, GamePortRecipe, ScoresCatalog,
 };
 use crate::config::{load_config, save_config, LauncherConfig};
 use crate::distro::{detect_environment, SystemEnvironment};
@@ -79,6 +80,11 @@ async fn sync_recompiler_catalog(
 #[tauri::command]
 async fn get_game_ports() -> Result<Vec<GamePortRecipe>, String> {
     Ok(load_cached_or_fallback_ports())
+}
+
+#[tauri::command]
+async fn get_port_scores() -> Result<ScoresCatalog, String> {
+    Ok(load_cached_or_fallback_scores())
 }
 
 #[tauri::command]
@@ -349,6 +355,7 @@ pub fn run() {
             get_library,
             sync_recompiler_catalog,
             get_game_ports,
+            get_port_scores,
             install_port_recipe,
             get_tool_statuses,
             install_recompiler_tool,

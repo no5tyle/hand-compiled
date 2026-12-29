@@ -2,14 +2,23 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Download,
+  ExternalLink,
   FolderSearch,
   Play,
   RefreshCw,
 } from "lucide-react";
-import type { GamePortRecipe, MmapStatus, RecompManifest } from "../types";
+import type {
+  GamePortRecipe,
+  MmapStatus,
+  RecompManifest,
+  ScoresCatalog,
+  SystemEnvironment,
+} from "../types";
 
 interface PortsViewProps {
   ports: GamePortRecipe[];
+  scores: ScoresCatalog | null;
+  env: SystemEnvironment | null;
   installedGames: RecompManifest[];
   mmapStatus: MmapStatus | null;
   focusedIndex: number;
@@ -34,8 +43,21 @@ const STRATEGY_LABEL: Record<GamePortRecipe["install"]["strategy"], string> = {
   build_recipe: "Source Build Recipe",
 };
 
+const TIER_STYLES: Record<string, string> = {
+  platinum:
+    "bg-blue-100 text-blue-800 dark:bg-blue-950/70 dark:text-blue-200",
+  gold: "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-200",
+  silver:
+    "bg-neutral-200 text-neutral-800 dark:bg-neutral-800 dark:text-neutral-200",
+  bronze:
+    "bg-orange-100 text-orange-800 dark:bg-orange-950/70 dark:text-orange-200",
+  borked: "bg-red-100 text-red-800 dark:bg-red-950/70 dark:text-red-200",
+};
+
 export const PortsView: React.FC<PortsViewProps> = ({
   ports,
+  scores,
+  env,
   installedGames,
   mmapStatus,
   focusedIndex,
@@ -84,7 +106,22 @@ export const PortsView: React.FC<PortsViewProps> = ({
   }, [installedGames]);
 
   const activeInstalled = activePort ? installedById.get(activePort.id) : undefined;
+  const activeScore = activePort ? scores?.ports[activePort.id] ?? null : null;
+  const hwMatch =
+    activeScore && env?.hardware_profile
+      ? activeScore.by_hardware[env.hardware_profile] ?? null
+      : null;
   const currentAssetPath = activePort ? assetPaths[activePort.id] ?? "" : "";
+
+  const submitReportUrl = activePort
+    ? `https://github.com/no5tyle/hand-compiled-catalog/issues/new?template=performance-report.yml&port_id=${encodeURIComponent(
+        activePort.id
+      )}&hardware=${encodeURIComponent(
+        env?.hardware_profile || "Steam Deck LCD"
+      )}&os=${encodeURIComponent(env?.distro_name || "Linux")}&title=${encodeURIComponent(
+        `[Report] ${activePort.name} on ${env?.hardware_profile || "Linux"}`
+      )}`
+    : null;
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-hidden">
@@ -131,6 +168,7 @@ export const PortsView: React.FC<PortsViewProps> = ({
           {filteredPorts.map((port, idx) => {
             const focused = idx === safeIndex;
             const isInstalled = installedById.has(port.id);
+            const portScore = scores?.ports[port.id];
             return (
               <button
                 key={port.id}
@@ -158,9 +196,20 @@ export const PortsView: React.FC<PortsViewProps> = ({
                       {port.name}
                     </span>
                   </div>
-                  <span className="shrink-0 rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
-                    {port.platform}
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {portScore && (
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                          TIER_STYLES[portScore.tier] || TIER_STYLES.silver
+                        }`}
+                      >
+                        {portScore.tier}
+                      </span>
+                    )}
+                    <span className="rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                      {port.platform}
+                    </span>
+                  </div>
                 </div>
                 <p className="mt-1 truncate text-xs text-neutral-500 dark:text-neutral-400">
                   {port.game_title}
@@ -200,6 +249,100 @@ export const PortsView: React.FC<PortsViewProps> = ({
                 <p className="mt-2 text-sm leading-relaxed text-neutral-600 dark:text-neutral-400">
                   {activePort.description}
                 </p>
+              </div>
+
+              {/* Community Performance Score Card */}
+              <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-900/50">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+                      Community Performance
+                    </span>
+                    {activeScore ? (
+                      <span
+                        className={`rounded px-2 py-0.5 text-[11px] font-semibold uppercase ${
+                          TIER_STYLES[activeScore.tier] || TIER_STYLES.silver
+                        }`}
+                      >
+                        {activeScore.tier} · {activeScore.score}/100
+                      </span>
+                    ) : (
+                      <span className="rounded bg-neutral-200 px-2 py-0.5 text-[11px] font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
+                        No reports yet
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-3 text-xs">
+                    {scores?.portal_url && (
+                      <a
+                        href={scores.portal_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100"
+                      >
+                        Web DB
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                    {submitReportUrl && (
+                      <a
+                        href={submitReportUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline dark:text-blue-400"
+                      >
+                        Submit Report
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                {activeScore && (
+                  <div className="mt-3 space-y-2.5">
+                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      <div className="rounded-md border border-neutral-200 bg-white px-3 py-2 dark:border-neutral-800 dark:bg-[#16181d]">
+                        <div className="text-[10px] uppercase text-neutral-500">
+                          {hwMatch && env?.hardware_profile
+                            ? env.hardware_profile
+                            : "Avg FPS"}
+                        </div>
+                        <div className="mt-0.5 font-mono text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                          {(hwMatch?.avg_fps ?? activeScore.avg_fps)
+                            ? `${hwMatch?.avg_fps ?? activeScore.avg_fps} FPS`
+                            : "—"}
+                        </div>
+                      </div>
+                      <div className="rounded-md border border-neutral-200 bg-white px-3 py-2 dark:border-neutral-800 dark:bg-[#16181d]">
+                        <div className="text-[10px] uppercase text-neutral-500">
+                          Avg TDP
+                        </div>
+                        <div className="mt-0.5 font-mono text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                          {(hwMatch?.avg_tdp_watts ?? activeScore.avg_tdp_watts)
+                            ? `${hwMatch?.avg_tdp_watts ?? activeScore.avg_tdp_watts}W`
+                            : "—"}
+                        </div>
+                      </div>
+                      <div className="rounded-md border border-neutral-200 bg-white px-3 py-2 dark:border-neutral-800 dark:bg-[#16181d]">
+                        <div className="text-[10px] uppercase text-neutral-500">
+                          Reports
+                        </div>
+                        <div className="mt-0.5 font-mono text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                          {activeScore.report_count}
+                        </div>
+                      </div>
+                    </div>
+
+                    {activeScore.reports[0]?.notes && (
+                      <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                        <span className="font-medium text-neutral-800 dark:text-neutral-200">
+                          {activeScore.reports[0].hardware} ({activeScore.reports[0].os}):
+                        </span>{" "}
+                        {activeScore.reports[0].notes}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
               {activePort.requires_mmap_min_addr_zero &&

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -9,8 +10,68 @@ use crate::manifest::{
 
 pub const DEFAULT_CATALOG_URL: &str =
     "https://raw.githubusercontent.com/no5tyle/hand-compiled-catalog/main/catalog.json";
+pub const DEFAULT_PORTAL_URL: &str = "https://no5tyle.github.io/hand-compiled-catalog/";
 
 const FALLBACK_CATALOG_JSON: &str = include_str!("../resources/catalog.fallback.json");
+const FALLBACK_SCORES_JSON: &str = include_str!("../resources/scores.fallback.json");
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PerformanceReport {
+    pub hardware: String,
+    pub os: String,
+    #[serde(default)]
+    pub gpu: Option<String>,
+    pub rating: String,
+    #[serde(default)]
+    pub fps_avg: Option<u32>,
+    #[serde(default)]
+    pub resolution: Option<String>,
+    #[serde(default)]
+    pub tdp_watts: Option<u32>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub verified_version: Option<String>,
+    #[serde(default)]
+    pub date: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HardwareScoreSummary {
+    pub tier: String,
+    pub score: u32,
+    pub report_count: usize,
+    #[serde(default)]
+    pub avg_fps: Option<u32>,
+    #[serde(default)]
+    pub avg_tdp_watts: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortScoreSummary {
+    pub port_id: String,
+    pub tier: String,
+    pub score: u32,
+    pub report_count: usize,
+    #[serde(default)]
+    pub avg_fps: Option<u32>,
+    #[serde(default)]
+    pub avg_tdp_watts: Option<u32>,
+    #[serde(default)]
+    pub by_hardware: HashMap<String, HardwareScoreSummary>,
+    #[serde(default)]
+    pub reports: Vec<PerformanceReport>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScoresCatalog {
+    #[serde(default = "default_one")]
+    pub scores_version: u32,
+    #[serde(default)]
+    pub portal_url: Option<String>,
+    #[serde(default)]
+    pub ports: HashMap<String, PortScoreSummary>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -92,10 +153,43 @@ pub struct CatalogSyncResult {
     pub port_count: usize,
     pub updated_library: Vec<RecompManifest>,
     pub updated_ports: Vec<GamePortRecipe>,
+    pub updated_scores: ScoresCatalog,
 }
 
 pub fn catalog_cache_path() -> PathBuf {
     default_data_dir().join("catalog-cache.json")
+}
+
+pub fn scores_cache_path() -> PathBuf {
+    default_data_dir().join("scores-cache.json")
+}
+
+pub fn bundled_fallback_scores() -> ScoresCatalog {
+    serde_json::from_str::<ScoresCatalog>(FALLBACK_SCORES_JSON).unwrap_or(ScoresCatalog {
+        scores_version: 1,
+        portal_url: Some(DEFAULT_PORTAL_URL.to_string()),
+        ports: HashMap::new(),
+    })
+}
+
+pub fn load_cached_or_fallback_scores() -> ScoresCatalog {
+    let cache_path = scores_cache_path();
+    if let Ok(raw) = fs::read_to_string(&cache_path) {
+        if let Ok(parsed) = serde_json::from_str::<ScoresCatalog>(&raw) {
+            if !parsed.ports.is_empty() {
+                return parsed;
+            }
+        }
+    }
+    bundled_fallback_scores()
+}
+
+fn derive_scores_url(catalog_url: &str) -> Option<String> {
+    if let Some(prefix) = catalog_url.strip_suffix("catalog.json") {
+        Some(format!("{prefix}scores.json"))
+    } else {
+        None
+    }
 }
 
 fn parse_fallback_catalog() -> RemoteCatalog {
@@ -218,12 +312,39 @@ pub async fn sync_remote_catalog(
     };
     let port_count = updated_ports.len();
 
+    // Best-effort sync of sibling scores.json alongside catalog.json
+    let updated_scores = if let Some(scores_url) = derive_scores_url(url) {
+        match client.get(&scores_url).send().await {
+            Ok(resp) if resp.status().is_success() => match resp.text().await {
+                Ok(scores_raw) => match serde_json::from_str::<ScoresCatalog>(&scores_raw) {
+                    Ok(parsed_scores) => {
+                        let sc_path = scores_cache_path();
+                        if let Some(parent) = sc_path.parent() {
+                            let _ = fs::create_dir_all(parent);
+                        }
+                        let tmp = sc_path.with_extension("json.tmp");
+                        if fs::write(&tmp, &scores_raw).is_ok() {
+                            let _ = fs::rename(&tmp, &sc_path);
+                        }
+                        parsed_scores
+                    }
+                    Err(_) => load_cached_or_fallback_scores(),
+                },
+                Err(_) => load_cached_or_fallback_scores(),
+            },
+            _ => load_cached_or_fallback_scores(),
+        }
+    } else {
+        load_cached_or_fallback_scores()
+    };
+
     Ok(CatalogSyncResult {
         source_url: url.to_string(),
         recompiler_count,
         port_count,
         updated_library: library,
         updated_ports,
+        updated_scores,
     })
 }
 
@@ -244,9 +365,13 @@ mod tests {
         }
 
         let ports = bundled_fallback_ports();
-        assert!(ports.len() >= 9);
+        assert!(ports.len() >= 20);
         assert!(ports.iter().any(|p| p.id == "zelda64-recompiled"));
-        assert!(ports.iter().any(|p| p.id == "unleashed-recompiled"));
+        assert!(ports.iter().any(|p| p.id == "opengoal-jak"));
+
+        let scores = bundled_fallback_scores();
+        assert!(scores.ports.len() >= 15);
+        assert_eq!(scores.ports["zelda64-recompiled"].tier, "platinum");
     }
 
     #[test]

@@ -404,6 +404,10 @@ async fn run_port_install_pipeline(
                 })
                 .unwrap_or_else(|| "game_rom".to_string());
             let dest = install_dir.join(&dest_name);
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed to create asset dir {}: {e}", parent.display()))?;
+            }
             emit_log(
                 app,
                 job_id,

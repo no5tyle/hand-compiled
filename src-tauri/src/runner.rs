@@ -541,6 +541,7 @@ mod tests {
             distro_name: if is_immutable { "Bazzite" } else { "Arch Linux" }.to_string(),
             distro_id: if is_immutable { "bazzite" } else { "arch" }.to_string(),
             variant_id: None,
+            hardware_profile: "Steam Deck LCD".to_string(),
             is_immutable,
             immutable_reasons: vec![],
             has_distrobox: true,

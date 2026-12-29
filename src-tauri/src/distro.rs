@@ -18,6 +18,7 @@ pub struct SystemEnvironment {
     pub distro_name: String,
     pub distro_id: String,
     pub variant_id: Option<String>,
+    pub hardware_profile: String,
     pub is_immutable: bool,
     pub immutable_reasons: Vec<String>,
     pub has_distrobox: bool,
@@ -177,6 +178,32 @@ pub fn list_distrobox_containers() -> (bool, Vec<DistroboxContainer>) {
     }
 }
 
+pub fn detect_hardware_profile(
+    product_name: Option<&str>,
+    board_name: Option<&str>,
+) -> String {
+    let combined = format!(
+        "{} {}",
+        product_name.unwrap_or(""),
+        board_name.unwrap_or("")
+    )
+    .to_lowercase();
+
+    if combined.contains("galileo") {
+        "Steam Deck OLED".to_string()
+    } else if combined.contains("jupiter") || combined.contains("steam deck") {
+        "Steam Deck LCD".to_string()
+    } else if combined.contains("rog ally x") || combined.contains("rc72l") {
+        "ROG Ally X".to_string()
+    } else if combined.contains("rog ally") || combined.contains("rc71l") {
+        "ROG Ally".to_string()
+    } else if combined.contains("legion go") || combined.contains("83e1") {
+        "Legion Go".to_string()
+    } else {
+        "Linux Desktop".to_string()
+    }
+}
+
 pub fn detect_environment(configured_container: &str) -> SystemEnvironment {
     let os_release_raw = fs::read_to_string("/etc/os-release")
         .or_else(|_| fs::read_to_string("/usr/lib/os-release"))
@@ -213,11 +240,17 @@ pub fn detect_environment(configured_container: &str) -> SystemEnvironment {
         || std::env::var("GAMESCOPE_WAYLAND_DISPLAY").is_ok()
         || std::env::var("STEAM_DECK").is_ok();
 
+    let product_name = fs::read_to_string("/sys/devices/virtual/dmi/id/product_name").ok();
+    let board_name = fs::read_to_string("/sys/devices/virtual/dmi/id/board_name").ok();
+    let hardware_profile =
+        detect_hardware_profile(product_name.as_deref(), board_name.as_deref());
+
     SystemEnvironment {
         os_family: std::env::consts::OS.to_string(),
         distro_name: os_info.pretty_name,
         distro_id: os_info.id,
         variant_id: os_info.variant_id,
+        hardware_profile,
         is_immutable,
         immutable_reasons,
         has_distrobox,
@@ -291,5 +324,29 @@ a1b2c3d4e5f6 | recomp-dev           | Up 2 hours         | ghcr.io/ublue-os/arch
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].name, "recomp-dev");
         assert_eq!(parsed[1].image, "docker.io/library/ubuntu:24.04");
+    }
+
+    #[test]
+    fn detects_handheld_dmi_hardware_profiles() {
+        assert_eq!(
+            detect_hardware_profile(Some("Galileo"), Some("Galileo")),
+            "Steam Deck OLED"
+        );
+        assert_eq!(
+            detect_hardware_profile(Some("Jupiter"), Some("Jupiter")),
+            "Steam Deck LCD"
+        );
+        assert_eq!(
+            detect_hardware_profile(Some("ROG Ally RC71L"), None),
+            "ROG Ally"
+        );
+        assert_eq!(
+            detect_hardware_profile(Some("83E1"), Some("LNVNB161216")),
+            "Legion Go"
+        );
+        assert_eq!(
+            detect_hardware_profile(Some("System Product Name"), None),
+            "Linux Desktop"
+        );
     }
 }

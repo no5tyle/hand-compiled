@@ -13,8 +13,11 @@
   <a href="https://github.com/no5tyle/hand-compiled/actions/workflows/build-appimage.yml">
     <img alt="Linux AppImage CI" src="https://img.shields.io/github/actions/workflow/status/no5tyle/hand-compiled/build-appimage.yml?branch=main&label=Linux%20AppImage&style=flat-square&color=10b981">
   </a>
+  <a href="https://no5tyle.github.io/hand-compiled-catalog/">
+    <img alt="Compatibility DB" src="https://img.shields.io/badge/Performance%20DB-Hand%20Compiled%20DB-2563eb?style=flat-square">
+  </a>
   <a href="https://github.com/no5tyle/hand-compiled-catalog">
-    <img alt="Community Catalog" src="https://img.shields.io/badge/Catalog-hand--compiled--catalog-2563eb?style=flat-square">
+    <img alt="Community Catalog" src="https://img.shields.io/badge/Catalog-21%20Ports%20%C2%B7%209%20Recompilers-171717?style=flat-square">
   </a>
   <img alt="Tauri 2 + Rust" src="https://img.shields.io/badge/Stack-Tauri%202%20%C2%B7%20Rust%20%C2%B7%20React-171717?style=flat-square">
   <a href="LICENSE">
@@ -94,7 +97,8 @@ Hand Compiled pulls its catalog from **[no5tyle/hand-compiled-catalog](https://g
 
 | Category | Included Targets |
 | :--- | :--- |
-| **Playable Game Ports (`Ports`)** | **N64:** Zelda 64: Recompiled, Banjo: Recompiled, Star Fox 64: Recompiled, Goemon 64: Recompiled, Ship of Harkinian, 2Ship2Harkinian, Starship, SpaghettiKart &nbsp;·&nbsp; **Xbox 360:** Unleashed Recompiled |
+| **Playable Game Ports (`Ports` — 21 Verified)** | **N64:** Zelda 64: Recompiled, Banjo: Recompiled, Star Fox 64: Recompiled, Mario Kart 64: Recompiled, Goemon 64: Recompiled, Dinosaur Planet: Recompiled, Perfect Dark, sm64coopdx, Ghostship, Ship of Harkinian, 2Ship2Harkinian, Starship, SpaghettiKart &nbsp;·&nbsp; **PS2:** OpenGOAL (Jak Trilogy) &nbsp;·&nbsp; **PS1:** REDRIVER2, Severed Chains, TRX (Tomb Raider I–II), DevilutionX &nbsp;·&nbsp; **Xbox 360:** Unleashed Recompiled &nbsp;·&nbsp; **Multi:** Sonic Mania (RSDKv5), Sonic 3 A.I.R. |
+| **Performance DB (`scores.json`)** | Hardware-aware community ratings (`Platinum`–`Borked`), avg FPS, and TDP synced inside **Ports** and browsable online at **[no5tyle.github.io/hand-compiled-catalog](https://no5tyle.github.io/hand-compiled-catalog/)** |
 | **CLI Recompilers (`Recompilers`)** | **Switch:** Switch2RECOMP &nbsp;·&nbsp; **PSP:** psprecomp &nbsp;·&nbsp; **PS1:** psxrecomp &nbsp;·&nbsp; **PS2:** PS2Recomp &nbsp;·&nbsp; **PS3:** ps3recomp &nbsp;·&nbsp; **PS4:** PS4Recomp &nbsp;·&nbsp; **N64:** N64Recomp &nbsp;·&nbsp; **GameCube/Wii:** GekkoRecomp &nbsp;·&nbsp; **Xbox 360:** XenonRecomp |
 
 > [!NOTE]

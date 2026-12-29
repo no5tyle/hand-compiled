@@ -26,6 +26,7 @@ import type {
   LauncherConfig,
   MmapStatus,
   RecompManifest,
+  ScoresCatalog,
   SettingsSection,
   SteamUserProfile,
   SystemEnvironment,
@@ -58,6 +59,7 @@ export default function App() {
   const [mmap, setMmap] = useState<MmapStatus | null>(null);
   const [library, setLibrary] = useState<RecompManifest[]>([]);
   const [ports, setPorts] = useState<GamePortRecipe[]>([]);
+  const [portScores, setPortScores] = useState<ScoresCatalog | null>(null);
   const [toolStatuses, setToolStatuses] = useState<
     Record<string, ToolInstallStatus>
   >({});
@@ -135,13 +137,14 @@ export default function App() {
   );
 
   const refreshSystem = useCallback(async () => {
-    const [cfg, sysEnv, mmapRes, lib, portList, statuses, profiles] =
+    const [cfg, sysEnv, mmapRes, lib, portList, scoresData, statuses, profiles] =
       await Promise.all([
         api.getConfig(),
         api.getSystemEnvironment(),
         api.getMmapStatus(),
         api.getLibrary(),
         api.getGamePorts(),
+        api.getPortScores(),
         api.getToolStatuses(),
         api.getSteamProfiles(),
       ]);
@@ -150,6 +153,7 @@ export default function App() {
     setMmap(mmapRes);
     setLibrary(lib);
     setPorts(portList);
+    setPortScores(scoresData);
     setToolStatuses(statuses);
     setSteamProfiles(profiles);
   }, []);
@@ -282,6 +286,7 @@ export default function App() {
       const res = await api.syncRecompilerCatalog();
       setLibrary(res.updated_library);
       setPorts(res.updated_ports);
+      setPortScores(res.updated_scores);
       const statuses = await api.getToolStatuses();
       setToolStatuses(statuses);
       notify(
@@ -682,6 +687,8 @@ export default function App() {
         {activeTab === "ports" && (
           <PortsView
             ports={ports}
+            scores={portScores}
+            env={env}
             installedGames={standaloneGames}
             mmapStatus={mmap}
             focusedIndex={portFocus}
