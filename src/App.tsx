@@ -26,6 +26,7 @@ import type {
   SettingsSection,
   SteamUserProfile,
   SystemEnvironment,
+  ToolInstallStatus,
 } from "./types";
 
 const TABS: Array<{ id: ActiveTab; label: string; icon: React.ReactNode }> = [
@@ -51,7 +52,13 @@ export default function App() {
   const [env, setEnv] = useState<SystemEnvironment | null>(null);
   const [mmap, setMmap] = useState<MmapStatus | null>(null);
   const [library, setLibrary] = useState<RecompManifest[]>([]);
+  const [toolStatuses, setToolStatuses] = useState<
+    Record<string, ToolInstallStatus>
+  >({});
   const [steamProfiles, setSteamProfiles] = useState<SteamUserProfile[]>([]);
+  const [fetchingArtworkId, setFetchingArtworkId] = useState<string | null>(
+    null
+  );
   const [resolvedDark, setResolvedDark] = useState<boolean>(false);
 
   const [libraryFocus, setLibraryFocus] = useState(0);
@@ -112,17 +119,19 @@ export default function App() {
   );
 
   const refreshSystem = useCallback(async () => {
-    const [cfg, sysEnv, mmapRes, lib, profiles] = await Promise.all([
+    const [cfg, sysEnv, mmapRes, lib, statuses, profiles] = await Promise.all([
       api.getConfig(),
       api.getSystemEnvironment(),
       api.getMmapStatus(),
       api.getLibrary(),
+      api.getToolStatuses(),
       api.getSteamProfiles(),
     ]);
     setConfig(cfg);
     setEnv(sysEnv);
     setMmap(mmapRes);
     setLibrary(lib);
+    setToolStatuses(statuses);
     setSteamProfiles(profiles);
   }, []);
 
@@ -147,13 +156,24 @@ export default function App() {
         onFinished: (ev) => {
           setLastFinished(ev);
           setIsRunning(false);
+          api.getToolStatuses().then(setToolStatuses).catch(() => {});
           if (ev.success) {
-            notify("Build completed successfully.", "success");
+            if (ev.registered_manifest) {
+              notify(
+                `Built and added '${ev.registered_manifest.name}' to Library.`,
+                "success"
+              );
+            } else {
+              notify("Completed successfully.", "success");
+            }
           } else if (ev.cancelled) {
             notify("Job cancelled.", "info");
           } else {
             notify(`Process exited with code ${ev.exit_code ?? "error"}.`, "error");
           }
+        },
+        onLibraryUpdated: (entries) => {
+          setLibrary(entries);
         },
       })
       .then((unsub) => {
@@ -224,12 +244,53 @@ export default function App() {
     [toolInputs, notify]
   );
 
+  const handleInstallTool = useCallback(
+    async (tool: RecompManifest) => {
+      try {
+        await api.installRecompilerTool(tool.id);
+        setActiveTab("console");
+        notify(`Installing ${tool.name}...`, "info");
+      } catch (err) {
+        notify(String(err), "error");
+      }
+    },
+    [notify]
+  );
+
+  const handleFetchArtwork = useCallback(
+    async (game: RecompManifest) => {
+      setFetchingArtworkId(game.id);
+      try {
+        const res = await api.fetchGameArtwork(
+          game.id,
+          game.game_title || game.name,
+          true
+        );
+        const updatedLib = await api.getLibrary();
+        setLibrary(updatedLib);
+        const gridNote =
+          res.steam_grid_files_written.length > 0
+            ? ` and wrote ${res.steam_grid_files_written.length} Steam Grid images`
+            : "";
+        notify(`Fetched SteamGridDB artwork for '${res.game_name}'${gridNote}.`, "success");
+      } catch (err) {
+        notify(String(err), "error");
+      } finally {
+        setFetchingArtworkId(null);
+      }
+    },
+    [notify]
+  );
+
   const handleInjectSteam = useCallback(
     async (params: {
       appName: string;
       exePath: string;
       startDir?: string | null;
       iconPath?: string | null;
+      coverArtPath?: string | null;
+      heroArtPath?: string | null;
+      logoArtPath?: string | null;
       launchOptions?: string | null;
       tags?: string[];
     }) => {
@@ -239,12 +300,19 @@ export default function App() {
           exe_path: params.exePath,
           start_dir: params.startDir ?? null,
           icon_path: params.iconPath ?? null,
+          cover_art_path: params.coverArtPath ?? null,
+          hero_art_path: params.heroArtPath ?? null,
+          logo_art_path: params.logoArtPath ?? null,
           launch_options: params.launchOptions ?? null,
           tags: params.tags ?? ["Recomp"],
           steam_user_id: config?.preferred_steam_user_id ?? null,
         });
+        const artSuffix =
+          res.grid_artwork_written.length > 0
+            ? ` + ${res.grid_artwork_written.length} Grid image(s)`
+            : "";
         notify(
-          `${res.updated_existing ? "Updated" : "Added"} '${params.appName}' in Steam shortcuts.vdf (Account ${res.steam_user_id}).`,
+          `${res.updated_existing ? "Updated" : "Added"} '${params.appName}' in Steam shortcuts.vdf${artSuffix}.`,
           "success"
         );
       } catch (err) {
@@ -485,6 +553,7 @@ export default function App() {
             onFocusIndex={setLibraryFocus}
             mmapStatus={mmap}
             showAdvanced={Boolean(config?.show_advanced_settings)}
+            fetchingArtworkId={fetchingArtworkId}
             onLaunch={handleLaunchGame}
             onInjectSteam={(game) => {
               if (!game.standalone) return;
@@ -493,10 +562,14 @@ export default function App() {
                 exePath: game.standalone.binary_path,
                 startDir: game.standalone.working_dir,
                 iconPath: game.icon,
+                coverArtPath: game.cover_art,
+                heroArtPath: game.hero_art,
+                logoArtPath: game.logo_art,
                 launchOptions: game.standalone.launch_args.join(" "),
                 tags: game.tags,
               });
             }}
+            onFetchArtwork={handleFetchArtwork}
             onImportManifest={handleImportManifest}
             onAddStandalone={async (manifest) => {
               const updated = await api.saveManifestEntry(manifest);
@@ -525,6 +598,7 @@ export default function App() {
         {activeTab === "recompilers" && (
           <RecompilersView
             recompilers={cliRecompilers}
+            toolStatuses={toolStatuses}
             focusedIndex={recompilerFocus}
             onFocusIndex={setRecompilerFocus}
             selectedPlatform={selectedPlatform}
@@ -535,6 +609,7 @@ export default function App() {
             inputValuesByTool={toolInputs}
             onUpdateInput={handleUpdateToolInput}
             onRunRecompiler={handleRunRecompiler}
+            onInstallTool={handleInstallTool}
             onAddCustomRecompiler={async (manifest) => {
               const updated = await api.saveManifestEntry(manifest);
               setLibrary(updated);
@@ -570,6 +645,11 @@ export default function App() {
                 tags: ["Recomp"],
               })
             }
+            onOpenInLibrary={(manifestId) => {
+              const idx = standaloneGames.findIndex((g) => g.id === manifestId);
+              if (idx >= 0) setLibraryFocus(idx);
+              setActiveTab("library");
+            }}
           />
         )}
 

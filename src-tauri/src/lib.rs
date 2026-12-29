@@ -1,7 +1,9 @@
 pub mod config;
 pub mod distro;
+pub mod installer;
 pub mod manifest;
 pub mod runner;
+pub mod steam_grid;
 pub mod steam_vdf;
 pub mod sysctl;
 
@@ -13,13 +15,15 @@ use tokio::sync::Mutex;
 
 use crate::config::{load_config, save_config, LauncherConfig};
 use crate::distro::{detect_environment, SystemEnvironment};
+use crate::installer::{check_all_tools_status, install_or_update_tool, ToolInstallStatus};
 use crate::manifest::{
     load_library, parse_manifest_file, save_library, upsert_manifest_in_vec, RecompManifest,
 };
 use crate::runner::{launch_standalone_game, start_recompiler_job, JobManager};
+use crate::steam_grid::{fetch_steamgriddb_artwork, steam_grid_dir_from_vdf, ArtworkFetchResult};
 use crate::steam_vdf::{
-    discover_steam_profiles, inject_shortcut_into_vdf, SteamInjectResult, SteamShortcutRequest,
-    SteamUserProfile,
+    compute_steam_shortcut_appid, discover_steam_profiles, inject_shortcut_into_vdf,
+    SteamInjectResult, SteamShortcutRequest, SteamUserProfile,
 };
 use crate::sysctl::{apply_mmap_min_addr_zero, check_mmap_min_addr, MmapApplyResult, MmapStatus};
 
@@ -56,6 +60,32 @@ async fn get_system_environment(
 async fn get_library(state: State<'_, AppState>) -> Result<Vec<RecompManifest>, String> {
     let cfg = state.config.lock().await.clone();
     Ok(load_library(&cfg.library_dirs))
+}
+
+#[tauri::command]
+async fn get_tool_statuses(
+    state: State<'_, AppState>,
+) -> Result<HashMap<String, ToolInstallStatus>, String> {
+    let cfg = state.config.lock().await.clone();
+    let library = load_library(&cfg.library_dirs);
+    Ok(check_all_tools_status(&library))
+}
+
+#[tauri::command]
+async fn install_recompiler_tool(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    manifest_id: String,
+) -> Result<String, String> {
+    let cfg = state.config.lock().await.clone();
+    let library = load_library(&cfg.library_dirs);
+    let manifest = library
+        .into_iter()
+        .find(|m| m.id == manifest_id)
+        .ok_or_else(|| format!("Recompiler '{manifest_id}' not found"))?;
+    let env_info = detect_environment(&cfg.distrobox_container);
+
+    install_or_update_tool(app, Arc::clone(&state.jobs), manifest, env_info, cfg).await
 }
 
 #[tauri::command]
@@ -192,7 +222,7 @@ async fn inject_steam_shortcut(
     };
 
     let profile = selected.ok_or_else(|| {
-        "No Steam userdata profile found. Check ~/.local/share/Steam/userdata or set a custom path in System Settings.".to_string()
+        "No Steam userdata profile found. Check ~/.local/share/Steam/userdata or set a custom path in Settings -> Advanced.".to_string()
     })?;
 
     inject_shortcut_into_vdf(
@@ -201,6 +231,67 @@ async fn inject_steam_shortcut(
         &request,
     )
     .map_err(|e| format!("Failed to update shortcuts.vdf: {e}"))
+}
+
+#[tauri::command]
+async fn fetch_game_artwork(
+    state: State<'_, AppState>,
+    manifest_id: String,
+    search_title: Option<String>,
+    also_inject_steam_grid: Option<bool>,
+) -> Result<ArtworkFetchResult, String> {
+    let cfg = state.config.lock().await.clone();
+    let api_key = cfg.steamgriddb_api_key.as_deref().unwrap_or("");
+    let mut library = load_library(&cfg.library_dirs);
+    let idx = library
+        .iter()
+        .position(|m| m.id == manifest_id)
+        .ok_or_else(|| format!("Game '{manifest_id}' not found"))?;
+
+    let query = search_title
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| library[idx].game_title.clone())
+        .unwrap_or_else(|| library[idx].name.clone());
+
+    let steam_target = if also_inject_steam_grid.unwrap_or(true) {
+        let profiles = discover_steam_profiles(cfg.steam_userdata_dir.as_deref());
+        let profile = cfg
+            .preferred_steam_user_id
+            .as_ref()
+            .and_then(|pref| profiles.iter().find(|p| &p.user_id == pref))
+            .or_else(|| profiles.first());
+
+        profile.and_then(|p| {
+            let grid_dir = steam_grid_dir_from_vdf(&PathBuf::from(&p.shortcuts_vdf_path))?;
+            let exe_raw = library[idx]
+                .standalone
+                .as_ref()
+                .map(|s| shellexpand::tilde(&s.binary_path).into_owned())?;
+            let quoted = format!("\"{}\"", exe_raw.trim_matches('"'));
+            let app_id = compute_steam_shortcut_appid(&quoted, &library[idx].name);
+            Some((grid_dir, app_id))
+        })
+    } else {
+        None
+    };
+
+    let result = fetch_steamgriddb_artwork(api_key, &manifest_id, &query, steam_target).await?;
+
+    if result.local_cover_path.is_some() {
+        library[idx].cover_art = result.local_cover_path.clone();
+    }
+    if result.local_hero_path.is_some() {
+        library[idx].hero_art = result.local_hero_path.clone();
+    }
+    if result.local_logo_path.is_some() {
+        library[idx].logo_art = result.local_logo_path.clone();
+    }
+    if result.local_icon_path.is_some() {
+        library[idx].icon = result.local_icon_path.clone();
+    }
+    let _ = save_library(&library);
+
+    Ok(result)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -219,6 +310,8 @@ pub fn run() {
             update_config,
             get_system_environment,
             get_library,
+            get_tool_statuses,
+            install_recompiler_tool,
             import_manifest_file,
             save_manifest_entry,
             remove_manifest_entry,
@@ -229,6 +322,7 @@ pub fn run() {
             fix_mmap_min_addr,
             get_steam_profiles,
             inject_steam_shortcut,
+            fetch_game_artwork,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Hand Compiled");

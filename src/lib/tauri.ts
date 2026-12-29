@@ -1,8 +1,9 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
+  ArtworkFetchResult,
   JobFinishedEvent,
   JobLogEvent,
   JobStartedEvent,
@@ -14,10 +15,26 @@ import type {
   SteamShortcutRequest,
   SteamUserProfile,
   SystemEnvironment,
+  ToolInstallStatus,
 } from "../types";
 
 export const isTauriRuntime = (): boolean =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export function resolveArtworkUrl(pathOrUrl?: string | null): string | null {
+  if (!pathOrUrl) return null;
+  if (
+    pathOrUrl.startsWith("http://") ||
+    pathOrUrl.startsWith("https://") ||
+    pathOrUrl.startsWith("data:")
+  ) {
+    return pathOrUrl;
+  }
+  if (isTauriRuntime()) {
+    return convertFileSrc(pathOrUrl);
+  }
+  return null;
+}
 
 let mockConfig: LauncherConfig = {
   theme: "light",
@@ -28,6 +45,7 @@ let mockConfig: LauncherConfig = {
   default_output_dir: "~/.local/share/hand-compiled/compiled",
   steam_userdata_dir: null,
   preferred_steam_user_id: "102938475",
+  steamgriddb_api_key: null,
   big_picture_fullscreen: false,
 };
 
@@ -547,9 +565,17 @@ type MockListeners = {
   started: ((ev: JobStartedEvent) => void)[];
   log: ((ev: JobLogEvent) => void)[];
   finished: ((ev: JobFinishedEvent) => void)[];
+  libraryUpdated: ((entries: RecompManifest[]) => void)[];
 };
 
-const mockListeners: MockListeners = { started: [], log: [], finished: [] };
+const mockListeners: MockListeners = {
+  started: [],
+  log: [],
+  finished: [],
+  libraryUpdated: [],
+};
+
+const mockInstalledTools = new Set<string>(["switch2recomp"]);
 
 export const api = {
   async getConfig(): Promise<LauncherConfig> {
@@ -602,6 +628,113 @@ export const api = {
   async getLibrary(): Promise<RecompManifest[]> {
     if (!isTauriRuntime()) return [...mockLibrary];
     return invoke<RecompManifest[]>("get_library");
+  },
+
+  async getToolStatuses(): Promise<Record<string, ToolInstallStatus>> {
+    if (!isTauriRuntime()) {
+      const map: Record<string, ToolInstallStatus> = {};
+      for (const m of mockLibrary) {
+        if (m.mode === "cli_recompiler") {
+          const installed = mockInstalledTools.has(m.id);
+          map[m.id] = {
+            manifest_id: m.id,
+            installed,
+            install_dir: `~/.local/share/hand-compiled/tools/${m.id}`,
+            binary_path: installed
+              ? `~/.local/share/hand-compiled/tools/${m.id}/${m.recompiler?.command ?? m.id}`
+              : null,
+            git_revision: installed ? "a4f9c21" : null,
+            repo_url: m.repo_url ?? null,
+          };
+        }
+      }
+      return map;
+    }
+    return invoke<Record<string, ToolInstallStatus>>("get_tool_statuses");
+  },
+
+  async installRecompilerTool(manifestId: string): Promise<string> {
+    if (!isTauriRuntime()) {
+      const jobId = `install-${Date.now()}`;
+      const manifest = mockLibrary.find((m) => m.id === manifestId);
+      const repo = manifest?.repo_url ?? "https://github.com/example/recomp";
+      const cmdPreview = `distrobox enter --no-tty ${mockConfig.distrobox_container} -- sh -c 'git clone ${repo} ...'`;
+      mockListeners.started.forEach((cb) =>
+        cb({
+          job_id: jobId,
+          manifest_id: manifestId,
+          title: `Install / Update: ${manifest?.name ?? manifestId}`,
+          command_preview: cmdPreview,
+          via_distrobox: true,
+          container: mockConfig.distrobox_container,
+          started_at: new Date().toISOString(),
+        })
+      );
+      const steps: Array<["system" | "stdout", string]> = [
+        ["system", `Delegating installation to Distrobox container '${mockConfig.distrobox_container}'`],
+        ["stdout", `==> Cloning ${repo}...`],
+        ["stdout", "==> Building native tool with CMake + Ninja..."],
+        ["stdout", `==> ${manifest?.name ?? manifestId} ready.`],
+      ];
+      steps.forEach(([stream, line], idx) => {
+        setTimeout(() => {
+          mockListeners.log.forEach((cb) =>
+            cb({ job_id: jobId, stream, line, timestamp: new Date().toISOString() })
+          );
+          if (idx === steps.length - 1) {
+            mockInstalledTools.add(manifestId);
+            mockListeners.finished.forEach((cb) =>
+              cb({
+                job_id: jobId,
+                manifest_id: manifestId,
+                exit_code: 0,
+                success: true,
+                cancelled: false,
+                duration_ms: 1600,
+                output_binary: null,
+                registered_manifest: null,
+              })
+            );
+          }
+        }, (idx + 1) * 320);
+      });
+      return jobId;
+    }
+    return invoke<string>("install_recompiler_tool", { manifestId });
+  },
+
+  async fetchGameArtwork(
+    manifestId: string,
+    searchTitle?: string,
+    alsoInjectSteamGrid = true
+  ): Promise<ArtworkFetchResult> {
+    if (!isTauriRuntime()) {
+      if (!mockConfig.steamgriddb_api_key?.trim()) {
+        throw new Error(
+          "SteamGridDB API key is not configured. Add a free API key in Settings -> Steam."
+        );
+      }
+      const game = mockLibrary.find((m) => m.id === manifestId);
+      return {
+        game_name: searchTitle || game?.game_title || game?.name || manifestId,
+        steamgriddb_id: 5255410,
+        local_cover_path: `~/.local/share/hand-compiled/artwork/${manifestId}/cover.png`,
+        local_hero_path: `~/.local/share/hand-compiled/artwork/${manifestId}/hero.png`,
+        local_logo_path: `~/.local/share/hand-compiled/artwork/${manifestId}/logo.png`,
+        local_icon_path: `~/.local/share/hand-compiled/artwork/${manifestId}/icon.png`,
+        steam_grid_files_written: alsoInjectSteamGrid
+          ? [
+              "/home/deck/.local/share/Steam/userdata/102938475/config/grid/2847192011p.png",
+              "/home/deck/.local/share/Steam/userdata/102938475/config/grid/2847192011_hero.png",
+            ]
+          : [],
+      };
+    }
+    return invoke<ArtworkFetchResult>("fetch_game_artwork", {
+      manifestId,
+      searchTitle: searchTitle ?? null,
+      alsoInjectSteamGrid,
+    });
   },
 
   async importManifestFile(path: string): Promise<RecompManifest[]> {
@@ -662,6 +795,29 @@ export const api = {
             cb({ job_id: jobId, stream, line, timestamp: new Date().toISOString() })
           );
           if (idx === demoLines.length - 1) {
+            const autoRegistered: RecompManifest = {
+              schema_version: 1,
+              id: `compiled-${manifestId}-${Date.now()}`,
+              name: "Switch Title",
+              game_title: `Compiled with ${manifest?.name ?? manifestId}`,
+              platform: manifest?.platform ?? "Switch",
+              version: "1.0.0",
+              description: `Automatically registered static recompilation built using ${manifest?.name ?? manifestId}.`,
+              author: manifest?.name ?? null,
+              mode: "standalone",
+              requires_mmap_min_addr_zero: Boolean(manifest?.requires_mmap_min_addr_zero),
+              tags: [manifest?.platform ?? "Switch", "Recomp"],
+              standalone: {
+                binary_path: `${outDir}/game_recomp`,
+                working_dir: outDir,
+                launch_args: [],
+                env: {},
+                build_args: [],
+              },
+              manifest_path: `${outDir}/recomplauncher.json`,
+            };
+            mockLibrary = [...mockLibrary, autoRegistered];
+            mockListeners.libraryUpdated.forEach((cb) => cb([...mockLibrary]));
             mockListeners.finished.forEach((cb) =>
               cb({
                 job_id: jobId,
@@ -671,6 +827,7 @@ export const api = {
                 cancelled: false,
                 duration_ms: 2450,
                 output_binary: `${outDir}/game_recomp`,
+                registered_manifest: autoRegistered,
               })
             );
           }
@@ -790,6 +947,9 @@ export const api = {
         app_id: 2847192011,
         updated_existing: false,
         total_shortcuts: 4,
+        grid_artwork_written: request.cover_art_path
+          ? ["/home/deck/.local/share/Steam/userdata/102938475/config/grid/2847192011p.png"]
+          : [],
       };
     }
     return invoke<SteamInjectResult>("inject_steam_shortcut", { request });
@@ -833,11 +993,15 @@ export const api = {
     onStarted: (ev: JobStartedEvent) => void;
     onLog: (ev: JobLogEvent) => void;
     onFinished: (ev: JobFinishedEvent) => void;
+    onLibraryUpdated?: (entries: RecompManifest[]) => void;
   }): Promise<() => void> {
     if (!isTauriRuntime()) {
       mockListeners.started.push(handlers.onStarted);
       mockListeners.log.push(handlers.onLog);
       mockListeners.finished.push(handlers.onFinished);
+      if (handlers.onLibraryUpdated) {
+        mockListeners.libraryUpdated.push(handlers.onLibraryUpdated);
+      }
       return () => {
         mockListeners.started = mockListeners.started.filter(
           (cb) => cb !== handlers.onStarted
@@ -846,6 +1010,11 @@ export const api = {
         mockListeners.finished = mockListeners.finished.filter(
           (cb) => cb !== handlers.onFinished
         );
+        if (handlers.onLibraryUpdated) {
+          mockListeners.libraryUpdated = mockListeners.libraryUpdated.filter(
+            (cb) => cb !== handlers.onLibraryUpdated
+          );
+        }
       };
     }
 
@@ -863,6 +1032,14 @@ export const api = {
         handlers.onFinished(e.payload)
       )
     );
+    if (handlers.onLibraryUpdated) {
+      const cb = handlers.onLibraryUpdated;
+      unlisteners.push(
+        await listen<RecompManifest[]>("recomp:library-updated", (e) =>
+          cb(e.payload)
+        )
+      );
+    }
 
     return () => {
       unlisteners.forEach((u) => u());

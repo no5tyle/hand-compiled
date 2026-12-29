@@ -22,6 +22,7 @@ interface ConsoleViewProps {
   onCancelJob: () => void;
   onClearLogs: () => void;
   onInjectOutputToSteam: (binaryPath: string, title: string) => void;
+  onOpenInLibrary: (manifestId: string) => void;
 }
 
 export const ConsoleView: React.FC<ConsoleViewProps> = ({
@@ -32,6 +33,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
   onCancelJob,
   onClearLogs,
   onInjectOutputToSteam,
+  onOpenInLibrary,
 }) => {
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -78,6 +80,18 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
             >
               <OctagonX className="h-3.5 w-3.5" />
               Cancel
+            </button>
+          )}
+
+          {!isRunning && lastFinished?.registered_manifest && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenInLibrary(lastFinished.registered_manifest!.id)
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700"
+            >
+              Open in Library
             </button>
           )}
 

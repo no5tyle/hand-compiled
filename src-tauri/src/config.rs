@@ -35,6 +35,8 @@ pub struct LauncherConfig {
     pub steam_userdata_dir: Option<String>,
     /// Preferred Steam user ID inside userdata/<id>/config/shortcuts.vdf
     pub preferred_steam_user_id: Option<String>,
+    /// Optional SteamGridDB API key for fetching cover/hero/logo artwork
+    pub steamgriddb_api_key: Option<String>,
     /// Start in fullscreen Big Picture mode
     pub big_picture_fullscreen: bool,
 }
@@ -54,6 +56,7 @@ impl Default for LauncherConfig {
             default_output_dir: output_dir.to_string_lossy().to_string(),
             steam_userdata_dir: None,
             preferred_steam_user_id: None,
+            steamgriddb_api_key: None,
             big_picture_fullscreen: false,
         }
     }

@@ -1,6 +1,7 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Instant;
@@ -13,12 +14,14 @@ use uuid::Uuid;
 use crate::config::LauncherConfig;
 use crate::distro::SystemEnvironment;
 use crate::manifest::{
-    render_args_template, render_string_template, RecompManifest, RecompMode,
+    discover_compiled_binary, load_library, render_args_template, render_string_template,
+    save_library, upsert_manifest_in_vec, write_generated_manifest, RecompManifest, RecompMode,
 };
 
 pub const EVENT_JOB_STARTED: &str = "recomp:job-started";
 pub const EVENT_JOB_LOG: &str = "recomp:log";
 pub const EVENT_JOB_FINISHED: &str = "recomp:job-finished";
+pub const EVENT_LIBRARY_UPDATED: &str = "recomp:library-updated";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JobStartedEvent {
@@ -48,6 +51,7 @@ pub struct JobFinishedEvent {
     pub cancelled: bool,
     pub duration_ms: u64,
     pub output_binary: Option<String>,
+    pub registered_manifest: Option<RecompManifest>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +63,13 @@ pub struct ExecutionPlan {
     pub via_distrobox: bool,
     pub container: Option<String>,
     pub preview: String,
+}
+
+#[derive(Debug, Clone)]
+struct PostCompileContext {
+    source_manifest: RecompManifest,
+    output_dir: Option<String>,
+    library_dirs: Vec<String>,
 }
 
 #[derive(Default)]
@@ -159,6 +170,8 @@ fn shell_preview_args(args: &[String]) -> String {
 }
 
 /// Start a CLI recompiler job (e.g., Switch2RECOMP) and stream stdout/stderr to the Tauri UI.
+/// On exit code 0, automatically discovers the compiled binary, generates `recomplauncher.json`,
+/// and registers it in the Library.
 pub async fn start_recompiler_job(
     app: AppHandle,
     jobs: Arc<JobManager>,
@@ -180,6 +193,9 @@ pub async fn start_recompiler_job(
         .expected_output_binary
         .as_ref()
         .map(|tpl| render_string_template(tpl, &inputs));
+    let output_dir = inputs
+        .get("output_dir")
+        .map(|s| shellexpand::tilde(s).into_owned());
 
     let plan = build_execution_plan(
         &recomp.command,
@@ -191,13 +207,20 @@ pub async fn start_recompiler_job(
         &cfg,
     );
 
+    let post_compile = Some(PostCompileContext {
+        source_manifest: manifest.clone(),
+        output_dir,
+        library_dirs: cfg.library_dirs.clone(),
+    });
+
     spawn_streaming_job(
         app,
         jobs,
         manifest.id,
-        format!("Recompile: {}", manifest.name),
+        format!("Compile: {}", manifest.name),
         plan,
         expected_binary,
+        post_compile,
     )
     .await
 }
@@ -219,7 +242,6 @@ pub async fn launch_standalone_game(
     let mut args = standalone.launch_args.clone();
     args.extend(extra_args);
 
-    // Pre-built standalone binaries run natively on the host for full GPU/Vulkan/Gamescope access
     let plan = build_execution_plan(
         &standalone.binary_path,
         &args,
@@ -237,8 +259,20 @@ pub async fn launch_standalone_game(
         format!("Launch: {}", manifest.name),
         plan,
         Some(shellexpand::tilde(&standalone.binary_path).into_owned()),
+        None,
     )
     .await
+}
+
+/// Run an installer/maintenance script and stream its logs to the Console.
+pub async fn spawn_script_job(
+    app: AppHandle,
+    jobs: Arc<JobManager>,
+    manifest_id: String,
+    title: String,
+    plan: ExecutionPlan,
+) -> Result<String, String> {
+    spawn_streaming_job(app, jobs, manifest_id, title, plan, None, None).await
 }
 
 async fn spawn_streaming_job(
@@ -248,6 +282,7 @@ async fn spawn_streaming_job(
     title: String,
     plan: ExecutionPlan,
     output_binary: Option<String>,
+    post_compile: Option<PostCompileContext>,
 ) -> Result<String, String> {
     let job_id = Uuid::new_v4().to_string();
 
@@ -405,6 +440,63 @@ async fn spawn_streaming_job(
             guard.remove(&job_id_bg);
         }
 
+        // Post-compile auto-registration: generate recomplauncher.json & upsert into Library
+        let mut final_output_binary = output_binary;
+        let mut registered_manifest: Option<RecompManifest> = None;
+
+        if success {
+            if let Some(ctx) = post_compile {
+                if let Some(found_bin) = discover_compiled_binary(
+                    final_output_binary.as_deref(),
+                    ctx.output_dir.as_deref(),
+                ) {
+                    final_output_binary = Some(found_bin.to_string_lossy().to_string());
+                    let out_dir_path = ctx
+                        .output_dir
+                        .as_deref()
+                        .map(PathBuf::from)
+                        .or_else(|| found_bin.parent().map(|p| p.to_path_buf()));
+
+                    if let Some(dir_path) = out_dir_path {
+                        match write_generated_manifest(&ctx.source_manifest, &found_bin, &dir_path) {
+                            Ok(new_entry) => {
+                                let mut library = load_library(&ctx.library_dirs);
+                                upsert_manifest_in_vec(&mut library, new_entry.clone());
+                                if save_library(&library).is_ok() {
+                                    let _ = app.emit(EVENT_LIBRARY_UPDATED, &library);
+                                    let _ = app.emit(
+                                        EVENT_JOB_LOG,
+                                        JobLogEvent {
+                                            job_id: job_id_bg.clone(),
+                                            stream: "system".to_string(),
+                                            line: format!(
+                                                "Auto-registered '{}' in Library (wrote {}/recomplauncher.json)",
+                                                new_entry.name,
+                                                dir_path.display()
+                                            ),
+                                            timestamp: Utc::now().to_rfc3339(),
+                                        },
+                                    );
+                                    registered_manifest = Some(new_entry);
+                                }
+                            }
+                            Err(e) => {
+                                let _ = app.emit(
+                                    EVENT_JOB_LOG,
+                                    JobLogEvent {
+                                        job_id: job_id_bg.clone(),
+                                        stream: "system".to_string(),
+                                        line: format!("Auto-registration skipped: {e}"),
+                                        timestamp: Utc::now().to_rfc3339(),
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         let _ = app.emit(
             EVENT_JOB_FINISHED,
             JobFinishedEvent {
@@ -414,7 +506,8 @@ async fn spawn_streaming_job(
                 success,
                 cancelled,
                 duration_ms: started_instant.elapsed().as_millis() as u64,
-                output_binary,
+                output_binary: final_output_binary,
+                registered_manifest,
             },
         );
     });

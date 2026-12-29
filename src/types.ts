@@ -1,6 +1,27 @@
 export type RecompMode = "standalone" | "cli_recompiler";
 export type InputFieldKind = "directory" | "file" | "text";
 export type ThemePreference = "system" | "light" | "dark";
+export type ToolInstallMethod =
+  | "git_python"
+  | "git_cmake"
+  | "git_cargo"
+  | "git_clone_only";
+
+export interface ToolInstallSpec {
+  method: ToolInstallMethod;
+  install_dir: string;
+  check_binary: string;
+  post_install_commands: string[];
+}
+
+export interface ToolInstallStatus {
+  manifest_id: string;
+  installed: boolean;
+  install_dir: string;
+  binary_path?: string | null;
+  git_revision?: string | null;
+  repo_url?: string | null;
+}
 
 export interface RecompilerInputField {
   key: string;
@@ -29,6 +50,7 @@ export interface CliRecompilerConfig {
   expected_output_binary?: string | null;
   env: Record<string, string>;
   prefer_distrobox: boolean;
+  install?: ToolInstallSpec | null;
 }
 
 export interface RecompManifest {
@@ -42,6 +64,8 @@ export interface RecompManifest {
   author?: string | null;
   repo_url?: string | null;
   cover_art?: string | null;
+  hero_art?: string | null;
+  logo_art?: string | null;
   icon?: string | null;
   mode: RecompMode;
   requires_mmap_min_addr_zero: boolean;
@@ -60,6 +84,7 @@ export interface LauncherConfig {
   default_output_dir: string;
   steam_userdata_dir?: string | null;
   preferred_steam_user_id?: string | null;
+  steamgriddb_api_key?: string | null;
   big_picture_fullscreen: boolean;
 }
 
@@ -112,6 +137,9 @@ export interface SteamShortcutRequest {
   exe_path: string;
   start_dir?: string | null;
   icon_path?: string | null;
+  cover_art_path?: string | null;
+  hero_art_path?: string | null;
+  logo_art_path?: string | null;
   launch_options?: string | null;
   tags: string[];
   steam_user_id?: string | null;
@@ -124,6 +152,17 @@ export interface SteamInjectResult {
   app_id: number;
   updated_existing: boolean;
   total_shortcuts: number;
+  grid_artwork_written: string[];
+}
+
+export interface ArtworkFetchResult {
+  game_name: string;
+  steamgriddb_id?: number | null;
+  local_cover_path?: string | null;
+  local_hero_path?: string | null;
+  local_logo_path?: string | null;
+  local_icon_path?: string | null;
+  steam_grid_files_written: string[];
 }
 
 export interface JobStartedEvent {
@@ -151,6 +190,7 @@ export interface JobFinishedEvent {
   cancelled: boolean;
   duration_ms: number;
   output_binary?: string | null;
+  registered_manifest?: RecompManifest | null;
 }
 
 export type ActiveTab = "library" | "recompilers" | "console" | "settings";

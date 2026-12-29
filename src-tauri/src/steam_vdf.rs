@@ -46,6 +46,12 @@ pub struct SteamShortcutRequest {
     pub exe_path: String,
     pub start_dir: Option<String>,
     pub icon_path: Option<String>,
+    #[serde(default)]
+    pub cover_art_path: Option<String>,
+    #[serde(default)]
+    pub hero_art_path: Option<String>,
+    #[serde(default)]
+    pub logo_art_path: Option<String>,
     pub launch_options: Option<String>,
     pub tags: Vec<String>,
     /// Optional explicit Steam user ID; if None, uses preferred or first detected profile
@@ -60,6 +66,7 @@ pub struct SteamInjectResult {
     pub app_id: u32,
     pub updated_existing: bool,
     pub total_shortcuts: usize,
+    pub grid_artwork_written: Vec<String>,
 }
 
 /// Computes Steam's non-Steam shortcut AppID: `CRC32(exe + appname) | 0x80000000`.
@@ -379,6 +386,24 @@ pub fn inject_shortcut_into_vdf(
     fs::write(&tmp_path, &bytes)?;
     fs::rename(&tmp_path, vdf_path)?;
 
+    let grid_artwork_written =
+        if let Some(grid_dir) = crate::steam_grid::steam_grid_dir_from_vdf(vdf_path) {
+            crate::steam_grid::inject_grid_artwork_files(
+                &grid_dir,
+                app_id,
+                &crate::steam_grid::SteamGridArtwork {
+                    vertical_capsule: req.cover_art_path.clone(),
+                    wide_capsule: None,
+                    hero: req.hero_art_path.clone(),
+                    logo: req.logo_art_path.clone(),
+                    icon: req.icon_path.clone(),
+                },
+            )
+            .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+
     Ok(SteamInjectResult {
         steam_user_id: steam_user_id.to_string(),
         shortcuts_vdf_path: vdf_path.to_string_lossy().to_string(),
@@ -386,6 +411,7 @@ pub fn inject_shortcut_into_vdf(
         app_id,
         updated_existing,
         total_shortcuts,
+        grid_artwork_written,
     })
 }
 
@@ -412,6 +438,9 @@ mod tests {
             exe_path: "/home/deck/recomps/zelda/Zelda64Recompiled".to_string(),
             start_dir: Some("/home/deck/recomps/zelda".to_string()),
             icon_path: None,
+            cover_art_path: None,
+            hero_art_path: None,
+            logo_art_path: None,
             launch_options: Some("MANGOHUD=1 %command%".to_string()),
             tags: vec!["N64".to_string()],
             steam_user_id: Some("123456".to_string()),
@@ -427,6 +456,9 @@ mod tests {
             exe_path: "/home/deck/recomps/switch/game_recomp".to_string(),
             start_dir: None,
             icon_path: None,
+            cover_art_path: None,
+            hero_art_path: None,
+            logo_art_path: None,
             launch_options: None,
             tags: vec!["Switch".to_string()],
             steam_user_id: Some("123456".to_string()),

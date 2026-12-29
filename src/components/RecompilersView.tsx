@@ -2,20 +2,24 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
+  Download,
   FolderSearch,
   Play,
   Plus,
   PlusSquare,
+  RefreshCw,
   X,
 } from "lucide-react";
 import type {
   LauncherConfig,
   RecompManifest,
   SystemEnvironment,
+  ToolInstallStatus,
 } from "../types";
 
 interface RecompilersViewProps {
   recompilers: RecompManifest[];
+  toolStatuses: Record<string, ToolInstallStatus>;
   focusedIndex: number;
   onFocusIndex: (idx: number) => void;
   selectedPlatform: string;
@@ -26,6 +30,7 @@ interface RecompilersViewProps {
   inputValuesByTool: Record<string, Record<string, string>>;
   onUpdateInput: (toolId: string, key: string, value: string) => void;
   onRunRecompiler: (tool: RecompManifest) => void;
+  onInstallTool: (tool: RecompManifest) => void;
   onAddCustomRecompiler: (manifest: RecompManifest) => Promise<void>;
   onInjectCompiledOutput: (tool: RecompManifest, expectedBinary: string) => void;
   onPickPath: (kind: "directory" | "file", title: string) => Promise<string | null>;
@@ -46,6 +51,7 @@ const PLATFORM_ORDER = [
 
 export const RecompilersView: React.FC<RecompilersViewProps> = ({
   recompilers,
+  toolStatuses,
   focusedIndex,
   onFocusIndex,
   selectedPlatform,
@@ -56,6 +62,7 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
   inputValuesByTool,
   onUpdateInput,
   onRunRecompiler,
+  onInstallTool,
   onAddCustomRecompiler,
   onInjectCompiledOutput,
   onPickPath,
@@ -265,6 +272,7 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
         <div className="bp-scroll -m-1 flex flex-col gap-2 overflow-y-auto p-1 lg:col-span-4">
           {filteredTools.map((tool, idx) => {
             const focused = idx === safeIndex;
+            const status = toolStatuses[tool.id];
             return (
               <button
                 key={tool.id}
@@ -280,10 +288,20 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                    {tool.name}
-                  </span>
-                  <span className="rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        status?.installed
+                          ? "bg-emerald-600 dark:bg-emerald-500"
+                          : "bg-neutral-300 dark:bg-neutral-600"
+                      }`}
+                      title={status?.installed ? "Installed" : "Not installed"}
+                    />
+                    <span className="truncate text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                      {tool.name}
+                    </span>
+                  </div>
+                  <span className="shrink-0 rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
                     {tool.platform}
                   </span>
                 </div>
@@ -300,7 +318,7 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
           {activeTool && activeTool.recompiler ? (
             <div className="flex flex-1 flex-col gap-5">
               <div className="border-b border-neutral-200 pb-4 dark:border-neutral-800">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5">
                     <h2 className="text-xl font-semibold text-neutral-900 dark:text-neutral-50">
                       {activeTool.name}
@@ -308,11 +326,35 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
                     <span className="rounded bg-neutral-100 px-2 py-0.5 text-xs font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
                       {activeTool.platform}
                     </span>
+                    {toolStatuses[activeTool.id]?.installed ? (
+                      <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                        Installed
+                      </span>
+                    ) : (
+                      <span className="rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400">
+                        Not installed
+                      </span>
+                    )}
                   </div>
-                  {activeTool.author && (
-                    <span className="text-xs text-neutral-500 dark:text-neutral-400">
-                      {activeTool.author} · v{activeTool.version}
-                    </span>
+
+                  {activeTool.repo_url && (
+                    <button
+                      type="button"
+                      onClick={() => onInstallTool(activeTool)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-800 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700"
+                    >
+                      {toolStatuses[activeTool.id]?.installed ? (
+                        <>
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Update Tool
+                        </>
+                      ) : (
+                        <>
+                          <Download className="h-3.5 w-3.5" />
+                          Install Tool
+                        </>
+                      )}
+                    </button>
                   )}
                 </div>
                 <p className="mt-2 text-sm leading-relaxed text-neutral-600 dark:text-neutral-400">

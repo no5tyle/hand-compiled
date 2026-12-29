@@ -382,6 +382,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 A backup copy (<code className="font-mono">shortcuts.vdf.bak</code>) is saved automatically before updating. Restart Steam or return to Gaming Mode after adding a title.
               </p>
             </div>
+
+            {/* SteamGridDB Artwork Integration */}
+            <div className="space-y-2 border-t border-neutral-200 pt-5 dark:border-neutral-800">
+              <label
+                htmlFor="steamgriddb-api-key"
+                className="block text-sm font-medium text-neutral-900 dark:text-neutral-100"
+              >
+                SteamGridDB API Key (Optional)
+              </label>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                Used to automatically download vertical cover, hero banner, logo, and icon artwork into both your Library and Steam&apos;s <code className="font-mono">config/grid/</code> directory.
+              </p>
+              <input
+                id="steamgriddb-api-key"
+                type="password"
+                value={config.steamgriddb_api_key ?? ""}
+                onChange={(e) =>
+                  onUpdateConfig({
+                    ...config,
+                    steamgriddb_api_key: e.target.value.trim() || null,
+                  })
+                }
+                placeholder="Paste your free SteamGridDB API key"
+                className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 font-mono text-xs text-neutral-900 focus:border-blue-600 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+              />
+            </div>
           </div>
         )}
 

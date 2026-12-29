@@ -3,12 +3,14 @@ import {
   AlertCircle,
   FolderOpen,
   Gamepad2,
+  ImageDown,
   Play,
   Plus,
   PlusSquare,
   Trash2,
   X,
 } from "lucide-react";
+import { resolveArtworkUrl } from "../lib/tauri";
 import type { MmapStatus, RecompManifest } from "../types";
 
 interface LibraryViewProps {
@@ -17,8 +19,10 @@ interface LibraryViewProps {
   onFocusIndex: (idx: number) => void;
   mmapStatus: MmapStatus | null;
   showAdvanced: boolean;
+  fetchingArtworkId: string | null;
   onLaunch: (game: RecompManifest) => void;
   onInjectSteam: (game: RecompManifest) => void;
+  onFetchArtwork: (game: RecompManifest) => void;
   onImportManifest: () => void;
   onAddStandalone: (manifest: RecompManifest) => Promise<void>;
   onRemoveManifest: (id: string) => Promise<void>;
@@ -32,8 +36,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onFocusIndex,
   mmapStatus,
   showAdvanced,
+  fetchingArtworkId,
   onLaunch,
   onInjectSteam,
+  onFetchArtwork,
   onImportManifest,
   onAddStandalone,
   onRemoveManifest,
@@ -169,6 +175,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
               <button
                 type="button"
+                disabled={fetchingArtworkId === selectedGame.id}
+                onClick={() => onFetchArtwork(selectedGame)}
+                title="Fetch cover, hero, and logo from SteamGridDB and sync to Steam Grid"
+                className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 bg-white px-3.5 py-2.5 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+              >
+                <ImageDown className="h-4 w-4" />
+                {fetchingArtworkId === selectedGame.id ? "Fetching..." : "Artwork"}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => onRemoveManifest(selectedGame.id)}
                 title="Remove from library"
                 className="inline-flex items-center justify-center rounded-lg border border-neutral-200 p-2.5 text-neutral-500 transition hover:border-red-300 hover:bg-red-50 hover:text-red-600 dark:border-neutral-800 dark:text-neutral-400 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-400"
@@ -225,6 +242,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       <div className="bp-scroll -m-1.5 grid flex-1 grid-cols-1 content-start gap-3.5 overflow-y-auto p-1.5 sm:grid-cols-2 lg:grid-cols-3">
         {games.map((game, idx) => {
           const isFocused = idx === focusedIndex;
+          const coverSrc = resolveArtworkUrl(game.cover_art);
           return (
             <button
               key={game.id}
@@ -250,14 +268,25 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </span>
                 </div>
 
-                <h3 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-                  {game.name}
-                </h3>
-                {game.game_title && (
-                  <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
-                    {game.game_title}
-                  </p>
-                )}
+                <div className="flex items-start gap-3">
+                  {coverSrc && (
+                    <img
+                      src={coverSrc}
+                      alt={game.name}
+                      className="h-16 w-12 shrink-0 rounded-md border border-neutral-200 object-cover dark:border-neutral-700"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <h3 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+                      {game.name}
+                    </h3>
+                    {game.game_title && (
+                      <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                        {game.game_title}
+                      </p>
+                    )}
+                  </div>
+                </div>
                 <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
                   {game.description}
                 </p>

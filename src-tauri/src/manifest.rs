@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::config::default_data_dir;
@@ -18,6 +19,25 @@ pub enum InputFieldKind {
     Directory,
     File,
     Text,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolInstallMethod {
+    GitPython,
+    GitCmake,
+    GitCargo,
+    GitCloneOnly,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolInstallSpec {
+    pub method: ToolInstallMethod,
+    pub install_dir: String,
+    /// Relative path inside `install_dir` used to detect if the tool is installed
+    pub check_binary: String,
+    #[serde(default)]
+    pub post_install_commands: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +92,9 @@ pub struct CliRecompilerConfig {
     /// Whether compilation should prefer Distrobox on immutable distros (default true)
     #[serde(default = "default_true")]
     pub prefer_distrobox: bool,
+    /// Optional installation / update instructions for one-click setup
+    #[serde(default)]
+    pub install: Option<ToolInstallSpec>,
 }
 
 fn default_true() -> bool {
@@ -104,6 +127,10 @@ pub struct RecompManifest {
     pub repo_url: Option<String>,
     #[serde(default)]
     pub cover_art: Option<String>,
+    #[serde(default)]
+    pub hero_art: Option<String>,
+    #[serde(default)]
+    pub logo_art: Option<String>,
     #[serde(default)]
     pub icon: Option<String>,
     pub mode: RecompMode,
@@ -146,9 +173,11 @@ impl RecompManifest {
                 recomp.working_dir = Some(manifest_dir.to_string_lossy().to_string());
             }
         }
-        if let Some(ref icon) = self.icon {
-            if !icon.starts_with("http://") && !icon.starts_with("https://") {
-                self.icon = Some(resolve_path_if_relative(icon, manifest_dir));
+        for art in [&mut self.cover_art, &mut self.hero_art, &mut self.logo_art, &mut self.icon] {
+            if let Some(ref val) = art {
+                if !val.starts_with("http://") && !val.starts_with("https://") {
+                    *art = Some(resolve_path_if_relative(val, manifest_dir));
+                }
             }
         }
     }
@@ -214,6 +243,149 @@ pub fn render_string_template(template: &str, values: &HashMap<String, String>) 
     out
 }
 
+/// Check if a file starts with the Linux ELF magic bytes (`\x7fELF`).
+pub fn is_elf_binary(path: &Path) -> bool {
+    let Ok(mut f) = fs::File::open(path) else {
+        return false;
+    };
+    let mut header = [0u8; 4];
+    f.read_exact(&mut header).is_ok() && header == [0x7f, b'E', b'L', b'F']
+}
+
+/// Locate a freshly compiled binary after a CLI recompiler succeeds:
+/// 1. Check `expected_binary` first if it exists on disk.
+/// 2. Otherwise scan `output_dir` (and `output_dir/build`) for the newest ELF binary or `.AppImage`.
+pub fn discover_compiled_binary(
+    expected_binary: Option<&str>,
+    output_dir: Option<&str>,
+) -> Option<PathBuf> {
+    if let Some(exp) = expected_binary {
+        let p = PathBuf::from(shellexpand::tilde(exp).into_owned());
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+
+    let out_str = output_dir?;
+    let out_path = PathBuf::from(shellexpand::tilde(out_str).into_owned());
+    if !out_path.is_dir() {
+        return None;
+    }
+
+    let mut candidates: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for search_dir in [out_path.clone(), out_path.join("build")] {
+        let Ok(entries) = fs::read_dir(&search_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let is_appimage = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("appimage"))
+                .unwrap_or(false);
+            if is_appimage || is_elf_binary(&path) {
+                let mtime = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                candidates.push((mtime, path));
+            }
+        }
+    }
+
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.into_iter().next().map(|(_, p)| p)
+}
+
+/// Auto-generates a `recomplauncher.json` manifest next to a newly compiled binary
+/// and returns the resulting standalone `RecompManifest` ready for the Library.
+pub fn write_generated_manifest(
+    source_recompiler: &RecompManifest,
+    compiled_binary: &Path,
+    output_dir: &Path,
+) -> Result<RecompManifest, String> {
+    fs::create_dir_all(output_dir)
+        .map_err(|e| format!("Failed to ensure output dir: {e}"))?;
+
+    let folder_title = output_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Compiled Game");
+
+    let display_name = folder_title
+        .replace(['-', '_'], " ")
+        .split_whitespace()
+        .map(|w| {
+            let mut chars = w.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let slug: String = display_name
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string();
+
+    let rel_binary = compiled_binary
+        .strip_prefix(output_dir)
+        .map(|rel| format!("./{}", rel.to_string_lossy()))
+        .unwrap_or_else(|_| compiled_binary.to_string_lossy().to_string());
+
+    let mut disk_manifest = RecompManifest {
+        schema_version: 1,
+        id: format!("{}-{}", source_recompiler.platform.to_lowercase().replace(' ', ""), slug),
+        name: display_name,
+        game_title: Some(format!("Compiled with {}", source_recompiler.name)),
+        platform: source_recompiler.platform.clone(),
+        version: "1.0.0".to_string(),
+        description: format!(
+            "Automatically registered {} static recompilation built using {}.",
+            source_recompiler.platform, source_recompiler.name
+        ),
+        author: Some(source_recompiler.name.clone()),
+        repo_url: source_recompiler.repo_url.clone(),
+        cover_art: None,
+        hero_art: None,
+        logo_art: None,
+        icon: None,
+        mode: RecompMode::Standalone,
+        requires_mmap_min_addr_zero: source_recompiler.requires_mmap_min_addr_zero,
+        tags: vec![source_recompiler.platform.clone(), "Recomp".to_string()],
+        standalone: Some(StandaloneConfig {
+            binary_path: rel_binary,
+            working_dir: Some(".".to_string()),
+            launch_args: vec![],
+            env: HashMap::new(),
+            build_command: None,
+            build_args: vec![],
+        }),
+        recompiler: None,
+        manifest_path: None,
+    };
+
+    let manifest_file = output_dir.join("recomplauncher.json");
+    let json = serde_json::to_string_pretty(&disk_manifest)
+        .map_err(|e| format!("Failed to serialize generated manifest: {e}"))?;
+    fs::write(&manifest_file, json)
+        .map_err(|e| format!("Failed to write {}: {e}", manifest_file.display()))?;
+
+    disk_manifest.manifest_path = Some(manifest_file.to_string_lossy().to_string());
+    disk_manifest.resolve_relative_paths(output_dir);
+    Ok(disk_manifest)
+}
+
 pub fn library_store_path() -> PathBuf {
     default_data_dir().join("library.json")
 }
@@ -234,6 +406,8 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
             author: Some("SwitchRECOMP-Dev".to_string()),
             repo_url: Some("https://github.com/SwitchRECOMP-Dev/Switch2RECOMP".to_string()),
             cover_art: None,
+            hero_art: None,
+            logo_art: None,
             icon: None,
             mode: RecompMode::CliRecompiler,
             requires_mmap_min_addr_zero: true,
@@ -248,7 +422,7 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                     "{output_dir}".to_string(),
                     "{extra_args}".to_string(),
                 ],
-                working_dir: Some("~/recomp-tools/Switch2RECOMP".to_string()),
+                working_dir: Some("~/.local/share/hand-compiled/tools/switch2recomp".to_string()),
                 inputs: vec![
                     RecompilerInputField {
                         key: "exefs_romfs_dir".to_string(),
@@ -281,6 +455,12 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                 expected_output_binary: Some("{output_dir}/game_recomp".to_string()),
                 env: HashMap::new(),
                 prefer_distrobox: true,
+                install: Some(ToolInstallSpec {
+                    method: ToolInstallMethod::GitPython,
+                    install_dir: "~/.local/share/hand-compiled/tools/switch2recomp".to_string(),
+                    check_binary: "switchrecomp.py".to_string(),
+                    post_install_commands: vec![],
+                }),
             }),
             manifest_path: None,
         },
@@ -295,6 +475,8 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
             author: Some("sp00nznet".to_string()),
             repo_url: Some("https://github.com/sp00nznet/psprecomp".to_string()),
             cover_art: None,
+            hero_art: None,
+            logo_art: None,
             icon: None,
             mode: RecompMode::CliRecompiler,
             requires_mmap_min_addr_zero: false,
@@ -308,7 +490,7 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                     "{output_dir}".to_string(),
                     "{extra_args}".to_string(),
                 ],
-                working_dir: Some("~/recomp-tools/psprecomp/build".to_string()),
+                working_dir: Some("~/.local/share/hand-compiled/tools/psprecomp/build".to_string()),
                 inputs: vec![
                     RecompilerInputField {
                         key: "psp_binary".to_string(),
@@ -341,6 +523,12 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                 expected_output_binary: Some("{output_dir}/psp_recomp".to_string()),
                 env: HashMap::new(),
                 prefer_distrobox: true,
+                install: Some(ToolInstallSpec {
+                    method: ToolInstallMethod::GitCmake,
+                    install_dir: "~/.local/share/hand-compiled/tools/psprecomp".to_string(),
+                    check_binary: "build/psprecomp".to_string(),
+                    post_install_commands: vec![],
+                }),
             }),
             manifest_path: None,
         },
@@ -355,6 +543,8 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
             author: Some("RetroPortingToolKit".to_string()),
             repo_url: Some("https://github.com/RetroPortingToolKit/psxrecomp".to_string()),
             cover_art: None,
+            hero_art: None,
+            logo_art: None,
             icon: None,
             mode: RecompMode::CliRecompiler,
             requires_mmap_min_addr_zero: false,
@@ -368,7 +558,7 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                     "{output_dir}".to_string(),
                     "{extra_args}".to_string(),
                 ],
-                working_dir: Some("~/recomp-tools/psxrecomp/build".to_string()),
+                working_dir: Some("~/.local/share/hand-compiled/tools/psxrecomp/build".to_string()),
                 inputs: vec![
                     RecompilerInputField {
                         key: "psx_image".to_string(),
@@ -401,6 +591,12 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                 expected_output_binary: Some("{output_dir}/psx_recomp".to_string()),
                 env: HashMap::new(),
                 prefer_distrobox: true,
+                install: Some(ToolInstallSpec {
+                    method: ToolInstallMethod::GitCmake,
+                    install_dir: "~/.local/share/hand-compiled/tools/psxrecomp".to_string(),
+                    check_binary: "build/psxrecomp".to_string(),
+                    post_install_commands: vec![],
+                }),
             }),
             manifest_path: None,
         },
@@ -415,6 +611,8 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
             author: Some("ran-j".to_string()),
             repo_url: Some("https://github.com/ran-j/PS2Recomp".to_string()),
             cover_art: None,
+            hero_art: None,
+            logo_art: None,
             icon: None,
             mode: RecompMode::CliRecompiler,
             requires_mmap_min_addr_zero: false,
@@ -426,7 +624,7 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                     "{config_toml}".to_string(),
                     "{extra_args}".to_string(),
                 ],
-                working_dir: Some("~/recomp-tools/PS2Recomp/build".to_string()),
+                working_dir: Some("~/.local/share/hand-compiled/tools/ps2recomp/build".to_string()),
                 inputs: vec![
                     RecompilerInputField {
                         key: "config_toml".to_string(),
@@ -450,6 +648,12 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                 expected_output_binary: None,
                 env: HashMap::new(),
                 prefer_distrobox: true,
+                install: Some(ToolInstallSpec {
+                    method: ToolInstallMethod::GitCmake,
+                    install_dir: "~/.local/share/hand-compiled/tools/ps2recomp".to_string(),
+                    check_binary: "build/ps2recomp".to_string(),
+                    post_install_commands: vec![],
+                }),
             }),
             manifest_path: None,
         },
@@ -464,6 +668,8 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
             author: Some("sp00nznet".to_string()),
             repo_url: Some("https://github.com/sp00nznet/ps3recomp".to_string()),
             cover_art: None,
+            hero_art: None,
+            logo_art: None,
             icon: None,
             mode: RecompMode::CliRecompiler,
             requires_mmap_min_addr_zero: true,
@@ -477,7 +683,7 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                     "{output_dir}".to_string(),
                     "{extra_args}".to_string(),
                 ],
-                working_dir: Some("~/recomp-tools/ps3recomp/build".to_string()),
+                working_dir: Some("~/.local/share/hand-compiled/tools/ps3recomp/build".to_string()),
                 inputs: vec![
                     RecompilerInputField {
                         key: "eboot_elf".to_string(),
@@ -510,6 +716,12 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                 expected_output_binary: Some("{output_dir}/ps3_recomp".to_string()),
                 env: HashMap::new(),
                 prefer_distrobox: true,
+                install: Some(ToolInstallSpec {
+                    method: ToolInstallMethod::GitCmake,
+                    install_dir: "~/.local/share/hand-compiled/tools/ps3recomp".to_string(),
+                    check_binary: "build/ps3recomp".to_string(),
+                    post_install_commands: vec![],
+                }),
             }),
             manifest_path: None,
         },
@@ -524,6 +736,8 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
             author: Some("wie-project".to_string()),
             repo_url: Some("https://github.com/wie-project/PS4Recomp".to_string()),
             cover_art: None,
+            hero_art: None,
+            logo_art: None,
             icon: None,
             mode: RecompMode::CliRecompiler,
             requires_mmap_min_addr_zero: true,
@@ -537,7 +751,7 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                     "{output_dir}".to_string(),
                     "{extra_args}".to_string(),
                 ],
-                working_dir: Some("~/recomp-tools/PS4Recomp/build".to_string()),
+                working_dir: Some("~/.local/share/hand-compiled/tools/ps4recomp/build".to_string()),
                 inputs: vec![
                     RecompilerInputField {
                         key: "eboot_bin".to_string(),
@@ -570,6 +784,12 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                 expected_output_binary: Some("{output_dir}/ps4_recomp".to_string()),
                 env: HashMap::new(),
                 prefer_distrobox: true,
+                install: Some(ToolInstallSpec {
+                    method: ToolInstallMethod::GitCmake,
+                    install_dir: "~/.local/share/hand-compiled/tools/ps4recomp".to_string(),
+                    check_binary: "build/ps4recomp".to_string(),
+                    post_install_commands: vec![],
+                }),
             }),
             manifest_path: None,
         },
@@ -584,6 +804,8 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
             author: Some("N64Recomp".to_string()),
             repo_url: Some("https://github.com/N64Recomp/N64Recomp".to_string()),
             cover_art: None,
+            hero_art: None,
+            logo_art: None,
             icon: None,
             mode: RecompMode::CliRecompiler,
             requires_mmap_min_addr_zero: false,
@@ -595,13 +817,13 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                     "{recomp_toml}".to_string(),
                     "{extra_args}".to_string(),
                 ],
-                working_dir: Some("~/recomp-tools/N64Recomp/build".to_string()),
+                working_dir: Some("~/.local/share/hand-compiled/tools/n64recomp/build".to_string()),
                 inputs: vec![
                     RecompilerInputField {
                         key: "recomp_toml".to_string(),
                         label: "Recompiler Config (TOML)".to_string(),
                         kind: InputFieldKind::File,
-                        placeholder: "/home/deck/recomp-tools/N64Recomp/game.toml".to_string(),
+                        placeholder: "/home/deck/Games/N64/game.toml".to_string(),
                         default_value: String::new(),
                         required: true,
                         help_text: Some("TOML specifying the ROM, ELF symbols, and output C directory.".to_string()),
@@ -619,6 +841,12 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                 expected_output_binary: None,
                 env: HashMap::new(),
                 prefer_distrobox: true,
+                install: Some(ToolInstallSpec {
+                    method: ToolInstallMethod::GitCmake,
+                    install_dir: "~/.local/share/hand-compiled/tools/n64recomp".to_string(),
+                    check_binary: "build/N64Recomp".to_string(),
+                    post_install_commands: vec![],
+                }),
             }),
             manifest_path: None,
         },
@@ -633,6 +861,8 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
             author: Some("Producdevity".to_string()),
             repo_url: Some("https://github.com/Producdevity/gekko-recomp".to_string()),
             cover_art: None,
+            hero_art: None,
+            logo_art: None,
             icon: None,
             mode: RecompMode::CliRecompiler,
             requires_mmap_min_addr_zero: false,
@@ -646,7 +876,7 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                     "{output_dir}".to_string(),
                     "{extra_args}".to_string(),
                 ],
-                working_dir: Some("~/recomp-tools/gekko-recomp/build".to_string()),
+                working_dir: Some("~/.local/share/hand-compiled/tools/gekko-recomp/target/release".to_string()),
                 inputs: vec![
                     RecompilerInputField {
                         key: "dol_or_iso".to_string(),
@@ -679,6 +909,12 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                 expected_output_binary: Some("{output_dir}/gekko_recomp".to_string()),
                 env: HashMap::new(),
                 prefer_distrobox: true,
+                install: Some(ToolInstallSpec {
+                    method: ToolInstallMethod::GitCargo,
+                    install_dir: "~/.local/share/hand-compiled/tools/gekko-recomp".to_string(),
+                    check_binary: "target/release/gekko-recomp".to_string(),
+                    post_install_commands: vec![],
+                }),
             }),
             manifest_path: None,
         },
@@ -693,6 +929,8 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
             author: Some("hedge-dev".to_string()),
             repo_url: Some("https://github.com/hedge-dev/XenonRecomp".to_string()),
             cover_art: None,
+            hero_art: None,
+            logo_art: None,
             icon: None,
             mode: RecompMode::CliRecompiler,
             requires_mmap_min_addr_zero: true,
@@ -705,7 +943,7 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                     "{ppc_context_header}".to_string(),
                     "{extra_args}".to_string(),
                 ],
-                working_dir: Some("~/recomp-tools/XenonRecomp/build".to_string()),
+                working_dir: Some("~/.local/share/hand-compiled/tools/xenon-recomp-cli/build".to_string()),
                 inputs: vec![
                     RecompilerInputField {
                         key: "toml_config".to_string(),
@@ -720,7 +958,7 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                         key: "ppc_context_header".to_string(),
                         label: "PPC Context Header".to_string(),
                         kind: InputFieldKind::File,
-                        placeholder: "/home/deck/recomp-tools/XenonRecomp/ppc_context.h".to_string(),
+                        placeholder: "~/.local/share/hand-compiled/tools/xenon-recomp-cli/ppc_context.h".to_string(),
                         default_value: String::new(),
                         required: true,
                         help_text: None,
@@ -738,6 +976,12 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
                 expected_output_binary: None,
                 env: HashMap::new(),
                 prefer_distrobox: true,
+                install: Some(ToolInstallSpec {
+                    method: ToolInstallMethod::GitCmake,
+                    install_dir: "~/.local/share/hand-compiled/tools/xenon-recomp-cli".to_string(),
+                    check_binary: "build/XenonRecomp".to_string(),
+                    post_install_commands: vec![],
+                }),
             }),
             manifest_path: None,
         },
@@ -753,6 +997,8 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
             author: Some("Zelda64Recomp".to_string()),
             repo_url: Some("https://github.com/Zelda64Recomp/Zelda64Recomp".to_string()),
             cover_art: None,
+            hero_art: None,
+            logo_art: None,
             icon: None,
             mode: RecompMode::Standalone,
             requires_mmap_min_addr_zero: false,
@@ -779,6 +1025,8 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
             author: Some("hedge-dev".to_string()),
             repo_url: Some("https://github.com/hedge-dev/UnleashedRecomp".to_string()),
             cover_art: None,
+            hero_art: None,
+            logo_art: None,
             icon: None,
             mode: RecompMode::Standalone,
             requires_mmap_min_addr_zero: true,
@@ -797,14 +1045,16 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
         RecompManifest {
             schema_version: 1,
             id: "starfox64-recomp-sample".to_string(),
-            name: "Starship (SF64 Recomp)".to_string(),
+            name: "Starship".to_string(),
             game_title: Some("Star Fox 64".to_string()),
             platform: "N64".to_string(),
             version: "1.0.0".to_string(),
-            description: "Native Linux desktop and handheld port built from a recomplauncher.json manifest with 60 FPS and analog stick support.".to_string(),
+            description: "Native Linux desktop and handheld port loaded from a recomplauncher.json manifest with 60 FPS and analog controller support.".to_string(),
             author: Some("HarbourMasters".to_string()),
             repo_url: Some("https://github.com/HarbourMasters/Starship".to_string()),
             cover_art: None,
+            hero_art: None,
+            logo_art: None,
             icon: None,
             mode: RecompMode::Standalone,
             requires_mmap_min_addr_zero: false,
@@ -927,6 +1177,28 @@ mod tests {
                 "Missing CLI recompiler for {expected}"
             );
         }
+    }
+
+    #[test]
+    fn discovers_elf_and_auto_generates_recomplauncher_json() {
+        let dir = tempdir().unwrap();
+        let out_dir = dir.path().join("metroid-prime-recomp");
+        fs::create_dir_all(&out_dir).unwrap();
+        let elf_path = out_dir.join("metroid_recomp");
+        fs::write(&elf_path, b"\x7fELF\x02\x01\x01\x00dummy-binary").unwrap();
+
+        let found = discover_compiled_binary(None, Some(out_dir.to_str().unwrap())).unwrap();
+        assert_eq!(found, elf_path);
+
+        let switch_tool = builtin_starter_manifests()
+            .into_iter()
+            .find(|m| m.id == "switch2recomp")
+            .unwrap();
+
+        let generated = write_generated_manifest(&switch_tool, &found, &out_dir).unwrap();
+        assert_eq!(generated.mode, RecompMode::Standalone);
+        assert_eq!(generated.name, "Metroid Prime Recomp");
+        assert!(out_dir.join("recomplauncher.json").exists());
     }
 
     #[test]
