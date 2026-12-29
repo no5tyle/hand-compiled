@@ -541,8 +541,27 @@ export default function App() {
       {/* Flat Top Header */}
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-neutral-200 bg-white px-5 dark:border-neutral-800 dark:bg-[#14161a]">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900">
-            <Gamepad2 className="h-4 w-4" />
+          <div className="flex h-7 w-7 items-center justify-center rounded-md bg-[#14161A] border border-neutral-800">
+            <svg viewBox="0 0 64 64" className="h-5 w-5" aria-hidden="true">
+              <path
+                d="M20 22 L11 32 L20 42"
+                fill="none"
+                stroke="#F4F4F5"
+                strokeWidth="4.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <rect x="29" y="22" width="6" height="20" rx="1.5" fill="#2563EB" />
+              <rect x="22" y="29" width="20" height="6" rx="1.5" fill="#2563EB" />
+              <path
+                d="M44 22 L53 32 L44 42"
+                fill="none"
+                stroke="#F4F4F5"
+                strokeWidth="4.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
           </div>
           <span className="text-sm font-semibold tracking-tight text-neutral-900 dark:text-neutral-100">
             Hand Compiled
