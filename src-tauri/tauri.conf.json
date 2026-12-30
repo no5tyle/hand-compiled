@@ -13,10 +13,10 @@
     "windows": [
       {
         "title": "Hand Compiled",
-        "width": 1280,
-        "height": 800,
-        "minWidth": 960,
-        "minHeight": 600,
+        "width": 1120,
+        "height": 700,
+        "minWidth": 800,
+        "minHeight": 520,
         "resizable": true,
         "fullscreen": false,
         "backgroundColor": "#fafafa"

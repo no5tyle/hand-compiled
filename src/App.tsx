@@ -1021,7 +1021,7 @@ export default function App() {
       )}
 
       {/* Main Content */}
-      <main className="relative min-h-0 flex-1 overflow-hidden p-5">
+      <main className="relative min-h-0 flex-1 overflow-hidden p-3 sm:p-5">
         {activeTab === "library" && (
           <LibraryView
             games={standaloneGames}
