@@ -11,6 +11,7 @@ pub mod steam_grid;
 pub mod steam_vdf;
 pub mod storage;
 pub mod sysctl;
+pub mod updater;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -52,6 +53,10 @@ use crate::storage::{
     scaffold_user_directories, ExportedLogResult, ScaffoldedDirectories,
 };
 use crate::sysctl::{apply_mmap_min_addr_zero, check_mmap_min_addr, MmapApplyResult, MmapStatus};
+use crate::updater::{
+    check_for_app_update, current_app_version, download_and_install_update, relaunch_current_app,
+    UpdateCheckResult, UpdateInstallResult,
+};
 
 pub struct AppState {
     pub config: Mutex<LauncherConfig>,
@@ -514,6 +519,29 @@ async fn fetch_game_artwork(
     Ok(result)
 }
 
+#[tauri::command]
+async fn get_app_version() -> Result<String, String> {
+    Ok(current_app_version())
+}
+
+#[tauri::command]
+async fn check_app_update() -> Result<UpdateCheckResult, String> {
+    check_for_app_update().await
+}
+
+#[tauri::command]
+async fn install_app_update(
+    app: AppHandle,
+    info: UpdateCheckResult,
+) -> Result<UpdateInstallResult, String> {
+    download_and_install_update(&app, &info).await
+}
+
+#[tauri::command]
+async fn relaunch_app(app: AppHandle) -> Result<(), String> {
+    relaunch_current_app(&app)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let initial_config = load_config();
@@ -558,6 +586,10 @@ pub fn run() {
             inject_steam_shortcut,
             search_recompiler_artwork,
             fetch_game_artwork,
+            get_app_version,
+            check_app_update,
+            install_app_update,
+            relaunch_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Hand Compiled");

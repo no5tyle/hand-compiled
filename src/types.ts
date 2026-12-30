@@ -207,6 +207,38 @@ export interface LauncherConfig {
   steamgriddb_api_key?: string | null;
   catalog_url: string;
   big_picture_fullscreen: boolean;
+  check_updates_on_launch: boolean;
+}
+
+export interface UpdateCheckResult {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  release_name: string;
+  release_notes: string;
+  release_url: string;
+  published_at?: string | null;
+  asset_name?: string | null;
+  asset_url?: string | null;
+  asset_size?: number | null;
+  checksums_url?: string | null;
+  can_self_update: boolean;
+  appimage_path?: string | null;
+}
+
+export interface UpdateProgressEvent {
+  stage: "downloading" | "verifying" | "installing" | "ready" | "error" | string;
+  downloaded_bytes: number;
+  total_bytes?: number | null;
+  percent?: number | null;
+  message: string;
+}
+
+export interface UpdateInstallResult {
+  installed_version: string;
+  appimage_path: string;
+  sha256: string;
+  checksum_verified: boolean;
 }
 
 export interface DistroboxContainer {

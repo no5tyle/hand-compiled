@@ -2,12 +2,15 @@ import React, { useState } from "react";
 import {
   Check,
   Copy,
+  Download,
+  ExternalLink,
   FolderSearch,
   Gamepad2,
   HardDrive,
   Monitor,
   Moon,
   RefreshCw,
+  RotateCcw,
   SlidersHorizontal,
   Sun,
   Wrench,
@@ -20,6 +23,8 @@ import type {
   SteamUserProfile,
   SystemEnvironment,
   ThemePreference,
+  UpdateCheckResult,
+  UpdateProgressEvent,
 } from "../types";
 
 interface SettingsViewProps {
@@ -36,6 +41,15 @@ interface SettingsViewProps {
   onUpdateConfig: (next: LauncherConfig) => Promise<void>;
   onPickUserDataRoot: () => Promise<string | null>;
   onRescaffoldUserDirs: () => Promise<void>;
+  appVersion: string;
+  updateInfo: UpdateCheckResult | null;
+  checkingUpdate: boolean;
+  installingUpdate: boolean;
+  updateProgress: UpdateProgressEvent | null;
+  updateReadyToRestart: boolean;
+  onCheckForUpdates: () => Promise<void>;
+  onInstallUpdate: () => Promise<void>;
+  onRelaunchApp: () => Promise<void>;
 }
 
 function Switch({
@@ -98,6 +112,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdateConfig,
   onPickUserDataRoot,
   onRescaffoldUserDirs,
+  appVersion,
+  updateInfo,
+  checkingUpdate,
+  installingUpdate,
+  updateProgress,
+  updateReadyToRestart,
+  onCheckForUpdates,
+  onInstallUpdate,
+  onRelaunchApp,
 }) => {
   const [copied, setCopied] = useState(false);
   const [rescaffolding, setRescaffolding] = useState(false);
@@ -270,6 +293,146 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 label="Launch in fullscreen"
                 description="Start directly in fullscreen mode for handhelds and TV displays."
               />
+              <Switch
+                checked={config.check_updates_on_launch ?? true}
+                onChange={(next) =>
+                  onUpdateConfig({ ...config, check_updates_on_launch: next })
+                }
+                label="Check for updates on launch"
+                description="Automatically check GitHub Releases for a newer Hand Compiled AppImage at startup."
+              />
+            </div>
+
+            {/* Application Updates */}
+            <div className="space-y-3 border-t border-neutral-200 pt-5 dark:border-neutral-800">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                    Application Updates
+                  </div>
+                  <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                    Installed version:{" "}
+                    <code className="font-mono text-neutral-800 dark:text-neutral-200">
+                      {updateInfo?.current_version || appVersion}
+                    </code>
+                    {updateInfo?.appimage_path && (
+                      <span>
+                        {" "}
+                        · AppImage:{" "}
+                        <code className="font-mono text-neutral-700 dark:text-neutral-300">
+                          {updateInfo.appimage_path}
+                        </code>
+                      </span>
+                    )}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={checkingUpdate || installingUpdate}
+                    onClick={() => onCheckForUpdates()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`}
+                    />
+                    {checkingUpdate ? "Checking..." : "Check for Updates"}
+                  </button>
+
+                  {updateReadyToRestart ? (
+                    <button
+                      type="button"
+                      onClick={() => onRelaunchApp()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-700"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Restart to Apply
+                    </button>
+                  ) : updateInfo?.update_available && updateInfo.can_self_update ? (
+                    <button
+                      type="button"
+                      disabled={installingUpdate}
+                      onClick={() => onInstallUpdate()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-blue-700 disabled:opacity-50"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      {installingUpdate
+                        ? updateProgress?.percent != null
+                          ? `Updating (${updateProgress.percent}%)...`
+                          : "Updating..."
+                        : `Install ${updateInfo.latest_version}`}
+                    </button>
+                  ) : updateInfo?.update_available ? (
+                    <a
+                      href={updateInfo.release_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-blue-700"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Download {updateInfo.latest_version}
+                    </a>
+                  ) : null}
+                </div>
+              </div>
+
+              {updateProgress && installingUpdate && (
+                <div className="space-y-1.5 rounded-lg border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900/60">
+                  <div className="flex items-center justify-between text-xs text-neutral-700 dark:text-neutral-300">
+                    <span>{updateProgress.message}</span>
+                    {updateProgress.percent != null && (
+                      <span className="font-mono">{updateProgress.percent}%</span>
+                    )}
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
+                    <div
+                      className="h-full bg-blue-600 transition-all"
+                      style={{ width: `${updateProgress.percent ?? 100}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {updateInfo && !installingUpdate && (
+                <div
+                  className={`rounded-lg border px-3.5 py-2.5 text-xs ${
+                    updateReadyToRestart
+                      ? "border-emerald-300 bg-emerald-50/70 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200"
+                      : updateInfo.update_available
+                      ? "border-blue-300 bg-blue-50/70 text-blue-900 dark:border-blue-800 dark:bg-blue-950/30 dark:text-blue-200"
+                      : "border-neutral-200 bg-neutral-50 text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900/50 dark:text-neutral-400"
+                  }`}
+                >
+                  {updateReadyToRestart ? (
+                    <span>
+                      Updated AppImage to <strong>{updateInfo.latest_version}</strong> (SHA-256 verified). Click <strong>Restart to Apply</strong> to launch the new version.
+                    </span>
+                  ) : updateInfo.update_available ? (
+                    <div className="space-y-1">
+                      <div>
+                        New release available: <strong>{updateInfo.release_name}</strong> ({updateInfo.latest_version}).
+                        {!updateInfo.can_self_update &&
+                          " Self-update is available when running from a writable Linux AppImage."}
+                      </div>
+                      {updateInfo.release_notes.trim() && (
+                        <details className="pt-1">
+                          <summary className="cursor-pointer font-medium">
+                            View release notes
+                          </summary>
+                          <pre className="mt-1.5 whitespace-pre-wrap font-sans text-[11px] opacity-90">
+                            {updateInfo.release_notes.trim()}
+                          </pre>
+                        </details>
+                      )}
+                    </div>
+                  ) : (
+                    <span>
+                      You are on the latest release (<strong>{updateInfo.current_version}</strong>).
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="space-y-4 border-t border-neutral-200 pt-5 dark:border-neutral-800">

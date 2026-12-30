@@ -2,12 +2,15 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Cpu,
   Download,
+  ExternalLink,
   Gamepad2,
   Maximize2,
   Moon,
+  RotateCcw,
   Settings,
   Sun,
   Terminal,
+  X,
 } from "lucide-react";
 import { api } from "./lib/tauri";
 import { useGamepad, type GamepadAction } from "./hooks/useGamepad";
@@ -33,6 +36,8 @@ import type {
   SteamUserProfile,
   SystemEnvironment,
   ToolInstallStatus,
+  UpdateCheckResult,
+  UpdateProgressEvent,
 } from "./types";
 
 const TABS: Array<{ id: ActiveTab; label: string; icon: React.ReactNode }> = [
@@ -91,6 +96,15 @@ export default function App() {
   const [autoSaveLogs, setAutoSaveLogs] = useState(false);
   const [fixingMmap, setFixingMmap] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const [appVersion, setAppVersion] = useState("v0.1.0");
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(null);
+  const [updateReadyToRestart, setUpdateReadyToRestart] = useState(false);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const launchUpdateCheckedRef = React.useRef(false);
 
   const notify = useCallback(
     (text: string, tone: ToastMessage["tone"] = "info") => {
@@ -154,6 +168,7 @@ export default function App() {
       scoresData,
       statuses,
       profiles,
+      ver,
     ] = await Promise.all([
       api.getConfig(),
       api.getUserDirectories(),
@@ -164,6 +179,7 @@ export default function App() {
       api.getPortScores(),
       api.getToolStatuses(),
       api.getSteamProfiles(),
+      api.getAppVersion(),
     ]);
     setConfig(cfg);
     setUserDirs(dirs);
@@ -174,6 +190,96 @@ export default function App() {
     setPortScores(scoresData);
     setToolStatuses(statuses);
     setSteamProfiles(profiles);
+    setAppVersion(ver);
+  }, []);
+
+  const handleCheckForUpdates = useCallback(
+    async (silent = false) => {
+      setCheckingUpdate(true);
+      try {
+        const res = await api.checkAppUpdate();
+        setUpdateInfo(res);
+        setAppVersion(res.current_version);
+        if (res.update_available) {
+          setUpdateBannerDismissed(false);
+          if (!silent) {
+            notify(
+              `Update available: ${res.latest_version} (installed: ${res.current_version}).`,
+              "info"
+            );
+          }
+        } else if (!silent) {
+          notify(`Hand Compiled ${res.current_version} is up to date.`, "success");
+        }
+      } catch (err) {
+        if (!silent) {
+          notify(String(err), "error");
+        }
+      } finally {
+        setCheckingUpdate(false);
+      }
+    },
+    [notify]
+  );
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (!updateInfo) return;
+    setInstallingUpdate(true);
+    setUpdateProgress({
+      stage: "downloading",
+      downloaded_bytes: 0,
+      total_bytes: updateInfo.asset_size ?? null,
+      percent: 0,
+      message: `Downloading ${updateInfo.latest_version}...`,
+    });
+    try {
+      const result = await api.installAppUpdate(updateInfo);
+      setUpdateReadyToRestart(true);
+      notify(
+        `Installed Hand Compiled ${result.installed_version}${
+          result.checksum_verified ? " (SHA-256 verified)" : ""
+        }. Restart to launch the update.`,
+        "success"
+      );
+    } catch (err) {
+      notify(String(err), "error");
+      setUpdateProgress(null);
+    } finally {
+      setInstallingUpdate(false);
+    }
+  }, [updateInfo, notify]);
+
+  const handleRelaunchApp = useCallback(async () => {
+    try {
+      await api.relaunchApp();
+    } catch (err) {
+      notify(String(err), "error");
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    if (!config || launchUpdateCheckedRef.current) return;
+    launchUpdateCheckedRef.current = true;
+    if (config.check_updates_on_launch !== false) {
+      handleCheckForUpdates(true);
+    }
+  }, [config, handleCheckForUpdates]);
+
+  useEffect(() => {
+    let active = true;
+    let cleanup: (() => void) | undefined;
+    api
+      .subscribeUpdateProgress((ev) => {
+        if (active) setUpdateProgress(ev);
+      })
+      .then((unsub) => {
+        if (!active) unsub();
+        else cleanup = unsub;
+      });
+    return () => {
+      active = false;
+      cleanup?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -740,6 +846,72 @@ export default function App() {
         </div>
       </header>
 
+      {/* Update Notification Banner */}
+      {updateInfo?.update_available && !updateBannerDismissed && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-blue-200 bg-blue-50 px-5 py-2 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-100">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold">
+              {updateReadyToRestart
+                ? `Hand Compiled ${updateInfo.latest_version} is ready`
+                : `Update available: ${updateInfo.latest_version}`}
+            </span>
+            <span className="text-blue-700 dark:text-blue-300">
+              {installingUpdate && updateProgress
+                ? `${updateProgress.message}${
+                    updateProgress.percent != null
+                      ? ` (${updateProgress.percent}%)`
+                      : ""
+                  }`
+                : updateReadyToRestart
+                ? "AppImage replaced and verified. Restart to apply."
+                : `(installed: ${updateInfo.current_version})`}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {updateReadyToRestart ? (
+              <button
+                type="button"
+                onClick={() => handleRelaunchApp()}
+                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1 text-xs font-medium text-white transition hover:bg-emerald-700"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Restart Now
+              </button>
+            ) : updateInfo.can_self_update ? (
+              <button
+                type="button"
+                disabled={installingUpdate}
+                onClick={() => handleInstallUpdate()}
+                className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1 text-xs font-medium text-white transition hover:bg-blue-700 disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                {installingUpdate ? "Updating..." : "Update Now"}
+              </button>
+            ) : (
+              <a
+                href={updateInfo.release_url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1 text-xs font-medium text-white transition hover:bg-blue-700"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Download Release
+              </a>
+            )}
+            {!installingUpdate && (
+              <button
+                type="button"
+                onClick={() => setUpdateBannerDismissed(true)}
+                aria-label="Dismiss update notification"
+                className="rounded p-1 text-blue-700 hover:bg-blue-100 dark:text-blue-300 dark:hover:bg-blue-900/50"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
       <main className="relative min-h-0 flex-1 overflow-hidden p-5">
         {activeTab === "library" && (
@@ -950,6 +1122,15 @@ export default function App() {
                 notify(String(err), "error");
               }
             }}
+            appVersion={appVersion}
+            updateInfo={updateInfo}
+            checkingUpdate={checkingUpdate}
+            installingUpdate={installingUpdate}
+            updateProgress={updateProgress}
+            updateReadyToRestart={updateReadyToRestart}
+            onCheckForUpdates={() => handleCheckForUpdates(false)}
+            onInstallUpdate={handleInstallUpdate}
+            onRelaunchApp={handleRelaunchApp}
           />
         )}
 

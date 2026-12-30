@@ -27,6 +27,9 @@ import type {
   SteamUserProfile,
   SystemEnvironment,
   ToolInstallStatus,
+  UpdateCheckResult,
+  UpdateInstallResult,
+  UpdateProgressEvent,
 } from "../types";
 
 export const isTauriRuntime = (): boolean =>
@@ -61,6 +64,7 @@ let mockConfig: LauncherConfig = {
   catalog_url:
     "https://raw.githubusercontent.com/no5tyle/hand-compiled-catalog/main/catalog.json",
   big_picture_fullscreen: false,
+  check_updates_on_launch: true,
 };
 
 let mockMmapZero = false;
@@ -1303,6 +1307,61 @@ export const api = {
       query,
       limit,
     });
+  },
+
+  async getAppVersion(): Promise<string> {
+    if (!isTauriRuntime()) {
+      return "v0.1.0";
+    }
+    return invoke<string>("get_app_version");
+  },
+
+  async checkAppUpdate(): Promise<UpdateCheckResult> {
+    if (!isTauriRuntime()) {
+      return {
+        current_version: "v0.1.0",
+        latest_version: "v0.1.0",
+        update_available: false,
+        release_name: "Hand Compiled v0.1.0",
+        release_notes: "",
+        release_url: "https://github.com/no5tyle/hand-compiled/releases/latest",
+        published_at: new Date().toISOString(),
+        asset_name: "Hand.Compiled_0.1.0_amd64.AppImage",
+        asset_url: null,
+        asset_size: null,
+        checksums_url: null,
+        can_self_update: false,
+        appimage_path: null,
+      };
+    }
+    return invoke<UpdateCheckResult>("check_app_update");
+  },
+
+  async installAppUpdate(info: UpdateCheckResult): Promise<UpdateInstallResult> {
+    if (!isTauriRuntime()) {
+      throw new Error("Self-update is only available when running from the Linux AppImage.");
+    }
+    return invoke<UpdateInstallResult>("install_app_update", { info });
+  },
+
+  async relaunchApp(): Promise<void> {
+    if (!isTauriRuntime()) {
+      window.location.reload();
+      return;
+    }
+    return invoke<void>("relaunch_app");
+  },
+
+  async subscribeUpdateProgress(
+    onProgress: (ev: UpdateProgressEvent) => void
+  ): Promise<() => void> {
+    if (!isTauriRuntime()) {
+      return () => {};
+    }
+    const unlisten = await listen<UpdateProgressEvent>("updater:progress", (e) =>
+      onProgress(e.payload)
+    );
+    return () => unlisten();
   },
 
   async pickPath(options: {
