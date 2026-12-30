@@ -462,6 +462,7 @@ mod tests {
             mode: RecompMode::Standalone,
             requires_mmap_min_addr_zero: false,
             tags: vec![],
+            artwork_source: None,
             dependencies: EntryDependencies::default(),
             standalone: Some(StandaloneConfig {
                 binary_path: "/games/mygame".to_string(),

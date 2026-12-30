@@ -65,11 +65,26 @@ pub struct ExecutionPlan {
     pub preview: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CompiledTargetMetadata {
+    #[serde(default)]
+    pub game_name: Option<String>,
+    #[serde(default)]
+    pub cover_art: Option<String>,
+    #[serde(default)]
+    pub hero_art: Option<String>,
+    #[serde(default)]
+    pub logo_art: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 struct PostCompileContext {
     source_manifest: RecompManifest,
     output_dir: Option<String>,
     library_dirs: Vec<String>,
+    target_game: Option<CompiledTargetMetadata>,
 }
 
 #[derive(Default)]
@@ -193,6 +208,7 @@ pub async fn start_recompiler_job(
     jobs: Arc<JobManager>,
     manifest: RecompManifest,
     inputs: HashMap<String, String>,
+    target_game: Option<CompiledTargetMetadata>,
     env_info: SystemEnvironment,
     cfg: LauncherConfig,
 ) -> Result<String, String> {
@@ -223,17 +239,26 @@ pub async fn start_recompiler_job(
         &cfg,
     );
 
+    let job_title = target_game
+        .as_ref()
+        .and_then(|t| t.game_name.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|name| format!("Compile: {name}"))
+        .unwrap_or_else(|| format!("Compile: {}", manifest.name));
+
     let post_compile = Some(PostCompileContext {
         source_manifest: manifest.clone(),
         output_dir,
         library_dirs: cfg.library_dirs.clone(),
+        target_game,
     });
 
     spawn_streaming_job(
         app,
         jobs,
         manifest.id,
-        format!("Compile: {}", manifest.name),
+        job_title,
         plan,
         expected_binary,
         post_compile,
@@ -475,7 +500,43 @@ async fn spawn_streaming_job(
 
                     if let Some(dir_path) = out_dir_path {
                         match write_generated_manifest(&ctx.source_manifest, &found_bin, &dir_path) {
-                            Ok(new_entry) => {
+                            Ok(mut new_entry) => {
+                                if let Some(ref meta) = ctx.target_game {
+                                    let mut changed = false;
+                                    if let Some(name) = meta
+                                        .game_name
+                                        .as_deref()
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                    {
+                                        new_entry.name = name.to_string();
+                                        new_entry.game_title = Some(name.to_string());
+                                        changed = true;
+                                    }
+                                    if meta.cover_art.is_some() {
+                                        new_entry.cover_art = meta.cover_art.clone();
+                                        changed = true;
+                                    }
+                                    if meta.hero_art.is_some() {
+                                        new_entry.hero_art = meta.hero_art.clone();
+                                        changed = true;
+                                    }
+                                    if meta.logo_art.is_some() {
+                                        new_entry.logo_art = meta.logo_art.clone();
+                                        changed = true;
+                                    }
+                                    if meta.icon.is_some() {
+                                        new_entry.icon = meta.icon.clone();
+                                        changed = true;
+                                    }
+                                    if changed {
+                                        if let Some(ref mp) = new_entry.manifest_path {
+                                            if let Ok(json) = serde_json::to_string_pretty(&new_entry) {
+                                                let _ = std::fs::write(mp, json);
+                                            }
+                                        }
+                                    }
+                                }
                                 let mut library = load_library(&ctx.library_dirs);
                                 upsert_manifest_in_vec(&mut library, new_entry.clone());
                                 if save_library(&library).is_ok() {

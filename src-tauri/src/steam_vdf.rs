@@ -49,6 +49,8 @@ pub struct SteamShortcutRequest {
     #[serde(default)]
     pub cover_art_path: Option<String>,
     #[serde(default)]
+    pub wide_art_path: Option<String>,
+    #[serde(default)]
     pub hero_art_path: Option<String>,
     #[serde(default)]
     pub logo_art_path: Option<String>,
@@ -213,20 +215,25 @@ fn build_shortcut_entry(req: &SteamShortcutRequest) -> (u32, VdfMap) {
         tags_map.push((idx.to_string(), VdfValue::String(tag)));
     }
 
+    let resolved_icon = req
+        .icon_path
+        .as_deref()
+        .or(req.cover_art_path.as_deref())
+        .filter(|p| {
+            let trimmed = p.trim();
+            !trimmed.is_empty()
+                && !trimmed.starts_with("http://")
+                && !trimmed.starts_with("https://")
+        })
+        .map(|p| shellexpand::tilde(p).into_owned())
+        .unwrap_or_default();
+
     let entry = vec![
         ("appid".to_string(), VdfValue::Int32(app_id)),
         ("AppName".to_string(), VdfValue::String(req.app_name.clone())),
         ("Exe".to_string(), VdfValue::String(quoted_exe)),
         ("StartDir".to_string(), VdfValue::String(quoted_start_dir)),
-        (
-            "icon".to_string(),
-            VdfValue::String(
-                req.icon_path
-                    .as_deref()
-                    .map(|p| shellexpand::tilde(p).into_owned())
-                    .unwrap_or_default(),
-            ),
-        ),
+        ("icon".to_string(), VdfValue::String(resolved_icon)),
         ("ShortcutPath".to_string(), VdfValue::String(String::new())),
         (
             "LaunchOptions".to_string(),
@@ -393,10 +400,13 @@ pub fn inject_shortcut_into_vdf(
                 app_id,
                 &crate::steam_grid::SteamGridArtwork {
                     vertical_capsule: req.cover_art_path.clone(),
-                    wide_capsule: None,
+                    wide_capsule: req
+                        .wide_art_path
+                        .clone()
+                        .or_else(|| req.cover_art_path.clone()),
                     hero: req.hero_art_path.clone(),
                     logo: req.logo_art_path.clone(),
-                    icon: req.icon_path.clone(),
+                    icon: req.icon_path.clone().or_else(|| req.cover_art_path.clone()),
                 },
             )
             .unwrap_or_default()
@@ -439,6 +449,7 @@ mod tests {
             start_dir: Some("/home/deck/recomps/zelda".to_string()),
             icon_path: None,
             cover_art_path: None,
+            wide_art_path: None,
             hero_art_path: None,
             logo_art_path: None,
             launch_options: Some("MANGOHUD=1 %command%".to_string()),
@@ -457,6 +468,7 @@ mod tests {
             start_dir: None,
             icon_path: None,
             cover_art_path: None,
+            wide_art_path: None,
             hero_art_path: None,
             logo_art_path: None,
             launch_options: None,
@@ -491,6 +503,53 @@ mod tests {
             }
         } else {
             panic!("Expected map for shortcuts root");
+        }
+    }
+
+    #[test]
+    fn injects_vertical_wide_and_icon_grid_art_from_cover_fallback() {
+        let dir = tempdir().unwrap();
+        let vdf_path = dir.path().join("config/shortcuts.vdf");
+        let cover_path = dir.path().join("banjo-cover.png");
+        fs::write(&cover_path, b"fake-png-bytes").unwrap();
+
+        let req = SteamShortcutRequest {
+            app_name: "Banjo: Recompiled".to_string(),
+            exe_path: "/home/deck/.local/share/hand-compiled/recomps/banjo-recompiled/BanjoRecompiled"
+                .to_string(),
+            start_dir: Some(
+                "/home/deck/.local/share/hand-compiled/recomps/banjo-recompiled".to_string(),
+            ),
+            icon_path: None,
+            cover_art_path: Some(cover_path.to_string_lossy().to_string()),
+            wide_art_path: None,
+            hero_art_path: None,
+            logo_art_path: None,
+            launch_options: None,
+            tags: vec!["N64".to_string()],
+            steam_user_id: Some("123456".to_string()),
+        };
+
+        let res = inject_shortcut_into_vdf(&vdf_path, "123456", &req).unwrap();
+        let grid_dir = dir.path().join("config/grid");
+        assert_eq!(res.grid_artwork_written.len(), 3);
+        assert!(grid_dir.join(format!("{}p.png", res.app_id)).exists());
+        assert!(grid_dir.join(format!("{}.png", res.app_id)).exists());
+        assert!(grid_dir.join(format!("{}_icon.png", res.app_id)).exists());
+
+        let raw = fs::read(&vdf_path).unwrap();
+        let parsed = parse_binary_vdf(&raw).unwrap();
+        if let VdfValue::Map(items) = &parsed[0].1 {
+            if let VdfValue::Map(entry) = &items[0].1 {
+                assert_eq!(
+                    get_map_string(entry, "icon"),
+                    Some(cover_path.to_string_lossy().as_ref())
+                );
+            } else {
+                panic!("Expected shortcut entry map");
+            }
+        } else {
+            panic!("Expected shortcuts map");
         }
     }
 }
