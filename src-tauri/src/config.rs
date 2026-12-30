@@ -45,6 +45,8 @@ pub struct LauncherConfig {
     pub big_picture_fullscreen: bool,
     /// Automatically check GitHub Releases for a newer AppImage on startup
     pub check_updates_on_launch: bool,
+    /// Release branch/channel to check for updates ("main" for stable releases, or a branch name)
+    pub update_channel: String,
 }
 
 impl Default for LauncherConfig {
@@ -68,6 +70,7 @@ impl Default for LauncherConfig {
             catalog_url: crate::catalog::DEFAULT_CATALOG_URL.to_string(),
             big_picture_fullscreen: false,
             check_updates_on_launch: true,
+            update_channel: "main".to_string(),
         }
     }
 }

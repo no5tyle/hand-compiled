@@ -54,8 +54,8 @@ use crate::storage::{
 };
 use crate::sysctl::{apply_mmap_min_addr_zero, check_mmap_min_addr, MmapApplyResult, MmapStatus};
 use crate::updater::{
-    check_for_app_update, current_app_version, download_and_install_update, relaunch_current_app,
-    UpdateCheckResult, UpdateInstallResult,
+    check_for_app_update, current_app_version, download_and_install_update, list_update_channels,
+    relaunch_current_app, UpdateChannelOption, UpdateCheckResult, UpdateInstallResult,
 };
 
 pub struct AppState {
@@ -525,8 +525,20 @@ async fn get_app_version() -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn check_app_update() -> Result<UpdateCheckResult, String> {
-    check_for_app_update().await
+async fn list_app_update_channels() -> Result<Vec<UpdateChannelOption>, String> {
+    list_update_channels().await
+}
+
+#[tauri::command]
+async fn check_app_update(
+    state: State<'_, AppState>,
+    channel: Option<String>,
+) -> Result<UpdateCheckResult, String> {
+    let target = match channel.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        Some(c) => c,
+        None => state.config.lock().await.update_channel.clone(),
+    };
+    check_for_app_update(&target).await
 }
 
 #[tauri::command]
@@ -587,6 +599,7 @@ pub fn run() {
             search_recompiler_artwork,
             fetch_game_artwork,
             get_app_version,
+            list_app_update_channels,
             check_app_update,
             install_app_update,
             relaunch_app,

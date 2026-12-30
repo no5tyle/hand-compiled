@@ -8,12 +8,37 @@ use tauri::{AppHandle, Emitter};
 
 pub const DEFAULT_RELEASES_API_URL: &str =
     "https://api.github.com/repos/no5tyle/hand-compiled/releases/latest";
+pub const DEFAULT_RELEASES_LIST_URL: &str =
+    "https://api.github.com/repos/no5tyle/hand-compiled/releases?per_page=30";
+pub const DEFAULT_RELEASE_BY_TAG_BASE: &str =
+    "https://api.github.com/repos/no5tyle/hand-compiled/releases/tags";
 pub const EVENT_UPDATE_PROGRESS: &str = "updater:progress";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateChannelOption {
+    /// "main" for stable releases, or the exact git branch name (e.g. "feat/nup-support")
+    pub id: String,
+    pub label: String,
+    pub tag_name: String,
+    pub is_prerelease: bool,
+    pub commit_sha: Option<String>,
+    pub published_at: Option<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateCheckResult {
     pub current_version: String,
+    #[serde(default)]
+    pub current_branch: String,
+    #[serde(default)]
+    pub current_commit: Option<String>,
+    #[serde(default)]
+    pub channel: String,
     pub latest_version: String,
+    #[serde(default)]
+    pub target_commit: Option<String>,
+    #[serde(default)]
+    pub is_prerelease: bool,
     pub update_available: bool,
     pub release_name: String,
     pub release_notes: String,
@@ -53,6 +78,12 @@ struct GithubReleaseResponse {
     html_url: String,
     published_at: Option<String>,
     #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    target_commitish: Option<String>,
+    #[serde(default)]
     assets: Vec<GithubReleaseAsset>,
 }
 
@@ -73,6 +104,137 @@ pub fn current_app_version() -> String {
         }
     }
     format!("v{}", env!("CARGO_PKG_VERSION"))
+}
+
+/// Returns the compile-time branch injected by CI (`HAND_COMPILED_BRANCH`), defaulting to `"main"`.
+pub fn current_app_branch() -> String {
+    if let Some(branch) = option_env!("HAND_COMPILED_BRANCH") {
+        let trimmed = branch.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    "main".to_string()
+}
+
+/// Returns the compile-time 7-char commit SHA injected by CI (`HAND_COMPILED_COMMIT_SHA`), if set.
+pub fn current_app_commit() -> Option<String> {
+    option_env!("HAND_COMPILED_COMMIT_SHA")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(7).collect())
+}
+
+/// Converts a git branch name (e.g. `feat/nup-support`) into the rolling pre-release tag
+/// `branch-feat-nup-support`, matching `.github/workflows/build-appimage.yml`.
+pub fn sanitize_branch_tag(branch: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in branch.trim().chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_alphanumeric() {
+            slug.push(lower);
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    let cleaned = slug.trim_matches('-');
+    format!("branch-{cleaned}")
+}
+
+fn extract_branch_and_commit(
+    tag_name: &str,
+    name: Option<&str>,
+    body: Option<&str>,
+    target_commitish: Option<&str>,
+) -> (String, Option<String>) {
+    let mut branch = None;
+    let mut commit = None;
+
+    if let Some(b) = body {
+        for line in b.lines() {
+            let trimmed = line.trim().trim_start_matches('-').trim();
+            if let Some(rest) = trimmed.strip_prefix("branch:") {
+                let val = rest.trim();
+                if !val.is_empty() {
+                    branch = Some(val.to_string());
+                }
+            } else if let Some(rest) = trimmed.strip_prefix("commit:") {
+                let val = rest.trim();
+                if val.len() >= 7 {
+                    commit = Some(val.chars().take(7).collect::<String>());
+                }
+            }
+        }
+    }
+
+    if branch.is_none() {
+        if let Some(title) = name {
+            if let Some(rest) = title.strip_prefix("Branch:") {
+                let before_paren = rest.split('(').next().unwrap_or("").trim();
+                if !before_paren.is_empty() {
+                    branch = Some(before_paren.to_string());
+                }
+            }
+        }
+    }
+
+    if commit.is_none() {
+        if let Some(tc) = target_commitish {
+            let trimmed = tc.trim();
+            if trimmed.len() >= 7 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+                commit = Some(trimmed.chars().take(7).collect::<String>());
+            }
+        }
+    }
+
+    if commit.is_none() {
+        if let Some(title) = name {
+            if let (Some(open), Some(close)) = (title.rfind('('), title.rfind(')')) {
+                if open + 1 < close {
+                    let inside = title[open + 1..close].trim();
+                    if inside.len() >= 7 && inside.chars().all(|c| c.is_ascii_hexdigit()) {
+                        commit = Some(inside.chars().take(7).collect::<String>());
+                    }
+                }
+            }
+        }
+    }
+
+    let resolved_branch = branch.unwrap_or_else(|| {
+        tag_name
+            .strip_prefix("branch-")
+            .unwrap_or(tag_name)
+            .to_string()
+    });
+    (resolved_branch, commit)
+}
+
+fn should_offer_channel_update(
+    current_branch: &str,
+    current_version: &str,
+    current_commit: Option<&str>,
+    target_channel: &str,
+    latest_tag: &str,
+    target_commit: Option<&str>,
+) -> bool {
+    if target_channel == "main" {
+        if current_branch != "main" {
+            return true;
+        }
+        return is_newer_version(current_version, latest_tag);
+    }
+
+    if current_branch != target_channel {
+        return true;
+    }
+
+    match (current_commit, target_commit) {
+        (Some(cur), Some(tgt)) => !cur.eq_ignore_ascii_case(tgt),
+        _ => true,
+    }
 }
 
 /// Parses a `vMAJOR.MINOR.PATCH[-prerelease]` version string into `(major, minor, patch, is_prerelease)`.
@@ -200,34 +362,168 @@ fn select_release_assets(
     (appimage, checksums)
 }
 
-/// Checks GitHub Releases (`releases/latest`) for a newer version of Hand Compiled.
-pub async fn check_for_app_update() -> Result<UpdateCheckResult, String> {
-    let current = current_app_version();
+/// Lists available release channels: `main` (stable) plus any active non-main branch pre-releases.
+pub async fn list_update_channels() -> Result<Vec<UpdateChannelOption>, String> {
     let client = reqwest::Client::builder()
         .user_agent("Hand-Compiled/0.1")
         .timeout(Duration::from_secs(12))
         .build()
         .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
 
-    let release: GithubReleaseResponse = client
-        .get(DEFAULT_RELEASES_API_URL)
+    let releases: Vec<GithubReleaseResponse> = client
+        .get(DEFAULT_RELEASES_LIST_URL)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .send()
         .await
-        .map_err(|e| format!("Failed to reach GitHub Releases: {e}"))?
+        .map_err(|e| format!("Failed to fetch GitHub Releases: {e}"))?
         .error_for_status()
         .map_err(|e| format!("GitHub Releases API returned an error: {e}"))?
         .json()
         .await
-        .map_err(|e| format!("Invalid GitHub Release JSON: {e}"))?;
+        .map_err(|e| format!("Invalid GitHub Releases JSON: {e}"))?;
 
+    let mut channels = Vec::new();
+
+    if let Some(stable) = releases.iter().find(|r| !r.draft && !r.prerelease) {
+        let (_, sha) = extract_branch_and_commit(
+            &stable.tag_name,
+            stable.name.as_deref(),
+            stable.body.as_deref(),
+            stable.target_commitish.as_deref(),
+        );
+        channels.push(UpdateChannelOption {
+            id: "main".to_string(),
+            label: format!("main — Stable ({})", stable.tag_name),
+            tag_name: stable.tag_name.clone(),
+            is_prerelease: false,
+            commit_sha: sha,
+            published_at: stable.published_at.clone(),
+        });
+    } else {
+        channels.push(UpdateChannelOption {
+            id: "main".to_string(),
+            label: "main — Stable".to_string(),
+            tag_name: "latest".to_string(),
+            is_prerelease: false,
+            commit_sha: None,
+            published_at: None,
+        });
+    }
+
+    for rel in releases.iter().filter(|r| {
+        !r.draft && r.prerelease && r.tag_name.starts_with("branch-") && select_release_assets(&r.assets).0.is_some()
+    }) {
+        let (branch_name, sha) = extract_branch_and_commit(
+            &rel.tag_name,
+            rel.name.as_deref(),
+            rel.body.as_deref(),
+            rel.target_commitish.as_deref(),
+        );
+        let label = match sha.as_deref() {
+            Some(s) => format!("{branch_name} ({s})"),
+            None => branch_name.clone(),
+        };
+        channels.push(UpdateChannelOption {
+            id: branch_name,
+            label,
+            tag_name: rel.tag_name.clone(),
+            is_prerelease: true,
+            commit_sha: sha,
+            published_at: rel.published_at.clone(),
+        });
+    }
+
+    Ok(channels)
+}
+
+/// Checks GitHub Releases for the requested channel (`"main"` for stable latest, or a branch name
+/// matching a rolling `branch-*` pre-release).
+pub async fn check_for_app_update(channel: &str) -> Result<UpdateCheckResult, String> {
+    let target_channel = {
+        let t = channel.trim();
+        if t.is_empty() {
+            "main"
+        } else {
+            t
+        }
+    };
+    let current = current_app_version();
+    let current_branch = current_app_branch();
+    let current_commit = current_app_commit();
+
+    let client = reqwest::Client::builder()
+        .user_agent("Hand-Compiled/0.1")
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
+
+    let release: GithubReleaseResponse = if target_channel == "main" {
+        client
+            .get(DEFAULT_RELEASES_API_URL)
+            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+            .send()
+            .await
+            .map_err(|e| format!("Failed to reach GitHub Releases: {e}"))?
+            .error_for_status()
+            .map_err(|e| format!("GitHub Releases API returned an error: {e}"))?
+            .json()
+            .await
+            .map_err(|e| format!("Invalid GitHub Release JSON: {e}"))?
+    } else {
+        let expected_tag = sanitize_branch_tag(target_channel);
+        let tag_url = format!("{DEFAULT_RELEASE_BY_TAG_BASE}/{}", urlencoding::encode(&expected_tag));
+        let resp = client
+            .get(&tag_url)
+            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+            .send()
+            .await
+            .map_err(|e| format!("Failed to reach GitHub Releases for branch '{target_channel}': {e}"))?;
+
+        if resp.status().is_success() {
+            resp.json()
+                .await
+                .map_err(|e| format!("Invalid GitHub Release JSON: {e}"))?
+        } else {
+            return Err(format!(
+                "No pre-release build found for branch '{target_channel}' (expected tag '{expected_tag}'). Push a commit to that branch and wait for the AppImage workflow to finish."
+            ));
+        }
+    };
+
+    let (_, target_commit) = extract_branch_and_commit(
+        &release.tag_name,
+        release.name.as_deref(),
+        release.body.as_deref(),
+        release.target_commitish.as_deref(),
+    );
     let (appimage_asset, checksums_asset) = select_release_assets(&release.assets);
     let (writable_appimage, appimage_path) = detect_appimage_target();
-    let update_available = is_newer_version(&current, &release.tag_name);
+    let update_available = should_offer_channel_update(
+        &current_branch,
+        &current,
+        current_commit.as_deref(),
+        target_channel,
+        &release.tag_name,
+        target_commit.as_deref(),
+    );
+
+    let latest_version = if target_channel == "main" {
+        release.tag_name.clone()
+    } else {
+        match target_commit.as_deref() {
+            Some(sha) => format!("{target_channel}@{sha}"),
+            None => release.tag_name.clone(),
+        }
+    };
 
     Ok(UpdateCheckResult {
         current_version: current,
-        latest_version: release.tag_name.clone(),
+        current_branch,
+        current_commit,
+        channel: target_channel.to_string(),
+        latest_version,
+        target_commit,
+        is_prerelease: release.prerelease,
         update_available,
         release_name: release
             .name
@@ -553,5 +849,70 @@ mod tests {
             let mode = fs::metadata(&target).unwrap().permissions().mode();
             assert_ne!(mode & 0o111, 0);
         }
+    }
+
+    #[test]
+    fn sanitizes_branch_names_to_release_tags() {
+        assert_eq!(
+            sanitize_branch_tag("feat/branch-update-channels"),
+            "branch-feat-branch-update-channels"
+        );
+        assert_eq!(
+            sanitize_branch_tag("Fix/NSP_Extraction--v2"),
+            "branch-fix-nsp-extraction-v2"
+        );
+    }
+
+    #[test]
+    fn extracts_branch_and_commit_from_prerelease_metadata() {
+        let body = "Pre-release test build.\n\n- branch: feat/nup-support\n- commit: 3bf45661234567890\n- run: 44\n";
+        let (branch, sha) = extract_branch_and_commit(
+            "branch-feat-nup-support",
+            Some("Branch: feat/nup-support (3bf4566)"),
+            Some(body),
+            Some("3bf45661234567890"),
+        );
+        assert_eq!(branch, "feat/nup-support");
+        assert_eq!(sha.as_deref(), Some("3bf4566"));
+    }
+
+    #[test]
+    fn detects_update_when_switching_branches_or_commits() {
+        // Switching from main to a feature branch always offers the branch build
+        assert!(should_offer_channel_update(
+            "main",
+            "v0.1.33",
+            Some("aaaaaaa"),
+            "feat/nup-support",
+            "branch-feat-nup-support",
+            Some("bbbbbbb"),
+        ));
+        // Same branch + same commit -> up to date
+        assert!(!should_offer_channel_update(
+            "feat/nup-support",
+            "branch-feat-nup-support",
+            Some("bbbbbbb"),
+            "feat/nup-support",
+            "branch-feat-nup-support",
+            Some("bbbbbbb"),
+        ));
+        // Same branch + newer commit -> update available
+        assert!(should_offer_channel_update(
+            "feat/nup-support",
+            "branch-feat-nup-support",
+            Some("bbbbbbb"),
+            "feat/nup-support",
+            "branch-feat-nup-support",
+            Some("ccccccc"),
+        ));
+        // Switching back from feature branch to main always offers stable main
+        assert!(should_offer_channel_update(
+            "feat/nup-support",
+            "branch-feat-nup-support",
+            Some("ccccccc"),
+            "main",
+            "v0.1.33",
+            Some("aaaaaaa"),
+        ));
     }
 }

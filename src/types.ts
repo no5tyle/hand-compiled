@@ -208,11 +208,26 @@ export interface LauncherConfig {
   catalog_url: string;
   big_picture_fullscreen: boolean;
   check_updates_on_launch: boolean;
+  update_channel: string;
+}
+
+export interface UpdateChannelOption {
+  id: string;
+  label: string;
+  tag_name: string;
+  is_prerelease: boolean;
+  commit_sha?: string | null;
+  published_at?: string | null;
 }
 
 export interface UpdateCheckResult {
   current_version: string;
+  current_branch?: string;
+  current_commit?: string | null;
+  channel?: string;
   latest_version: string;
+  target_commit?: string | null;
+  is_prerelease?: boolean;
   update_available: boolean;
   release_name: string;
   release_notes: string;

@@ -36,6 +36,7 @@ import type {
   SteamUserProfile,
   SystemEnvironment,
   ToolInstallStatus,
+  UpdateChannelOption,
   UpdateCheckResult,
   UpdateProgressEvent,
 } from "./types";
@@ -98,6 +99,8 @@ export default function App() {
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const [appVersion, setAppVersion] = useState("v0.1.0");
+  const [updateChannels, setUpdateChannels] = useState<UpdateChannelOption[]>([]);
+  const [loadingChannels, setLoadingChannels] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
@@ -193,23 +196,40 @@ export default function App() {
     setAppVersion(ver);
   }, []);
 
+  const handleRefreshChannels = useCallback(async () => {
+    setLoadingChannels(true);
+    try {
+      const channels = await api.listAppUpdateChannels();
+      setUpdateChannels(channels);
+    } catch {
+      // Keep existing channel list if offline
+    } finally {
+      setLoadingChannels(false);
+    }
+  }, []);
+
   const handleCheckForUpdates = useCallback(
-    async (silent = false) => {
+    async (silent = false, channelOverride?: string) => {
       setCheckingUpdate(true);
       try {
-        const res = await api.checkAppUpdate();
+        const res = await api.checkAppUpdate(
+          channelOverride ?? config?.update_channel ?? "main"
+        );
         setUpdateInfo(res);
         setAppVersion(res.current_version);
         if (res.update_available) {
           setUpdateBannerDismissed(false);
           if (!silent) {
             notify(
-              `Update available: ${res.latest_version} (installed: ${res.current_version}).`,
+              `Update available on '${res.channel || "main"}': ${res.latest_version} (installed: ${res.current_version}).`,
               "info"
             );
           }
         } else if (!silent) {
-          notify(`Hand Compiled ${res.current_version} is up to date.`, "success");
+          notify(
+            `Hand Compiled ${res.current_version} is up to date on '${res.channel || "main"}'.`,
+            "success"
+          );
         }
       } catch (err) {
         if (!silent) {
@@ -219,7 +239,23 @@ export default function App() {
         setCheckingUpdate(false);
       }
     },
-    [notify]
+    [config?.update_channel, notify]
+  );
+
+  const handleSelectUpdateChannel = useCallback(
+    async (nextChannel: string) => {
+      if (!config) return;
+      const updatedCfg = { ...config, update_channel: nextChannel };
+      try {
+        const saved = await api.updateConfig(updatedCfg);
+        setConfig(saved);
+        setUpdateReadyToRestart(false);
+        await handleCheckForUpdates(false, nextChannel);
+      } catch (err) {
+        notify(String(err), "error");
+      }
+    },
+    [config, handleCheckForUpdates, notify]
   );
 
   const handleInstallUpdate = useCallback(async () => {
@@ -260,10 +296,11 @@ export default function App() {
   useEffect(() => {
     if (!config || launchUpdateCheckedRef.current) return;
     launchUpdateCheckedRef.current = true;
+    handleRefreshChannels();
     if (config.check_updates_on_launch !== false) {
-      handleCheckForUpdates(true);
+      handleCheckForUpdates(true, config.update_channel || "main");
     }
-  }, [config, handleCheckForUpdates]);
+  }, [config, handleCheckForUpdates, handleRefreshChannels]);
 
   useEffect(() => {
     let active = true;
@@ -1124,11 +1161,15 @@ export default function App() {
               }
             }}
             appVersion={appVersion}
+            updateChannels={updateChannels}
+            loadingChannels={loadingChannels}
             updateInfo={updateInfo}
             checkingUpdate={checkingUpdate}
             installingUpdate={installingUpdate}
             updateProgress={updateProgress}
             updateReadyToRestart={updateReadyToRestart}
+            onRefreshChannels={handleRefreshChannels}
+            onSelectUpdateChannel={handleSelectUpdateChannel}
             onCheckForUpdates={() => handleCheckForUpdates(false)}
             onInstallUpdate={handleInstallUpdate}
             onRelaunchApp={handleRelaunchApp}
