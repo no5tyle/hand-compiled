@@ -3,7 +3,9 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  FileArchive,
   FolderSearch,
+  KeyRound,
   Play,
   Plus,
   PlusSquare,
@@ -16,6 +18,7 @@ import type {
   SystemEnvironment,
   ToolInstallStatus,
 } from "../types";
+import { api } from "../lib/tauri";
 import { DependencyPanel } from "./DependencyPanel";
 
 interface RecompilersViewProps {
@@ -39,7 +42,8 @@ interface RecompilersViewProps {
   onPickPath: (
     kind: "directory" | "file",
     title: string,
-    defaultDirToken?: string | null
+    defaultDirToken?: string | null,
+    extensions?: string[]
   ) => Promise<string | null>;
 }
 
@@ -124,6 +128,27 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
 
   const activeValues = activeTool ? inputValuesByTool[activeTool.id] || {} : {};
   const showAdvanced = showAdvancedGlobal || showAdvancedLocal;
+  const isSwitchNspSelected = Boolean(
+    activeTool?.platform === "Switch" &&
+      (activeValues["exefs_romfs_dir"] || "").trim().toLowerCase().endsWith(".nsp")
+  );
+
+  useEffect(() => {
+    if (!activeTool || !isSwitchNspSelected) return;
+    if (activeValues["prod_keys"]?.trim()) return;
+    let cancelled = false;
+    api
+      .detectSwitchKeys()
+      .then((detected) => {
+        if (!cancelled && detected) {
+          onUpdateInput(activeTool.id, "prod_keys", detected);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTool, isSwitchNspSelected, activeValues, onUpdateInput]);
 
   const willUseDistrobox = Boolean(
     activeTool?.recompiler?.prefer_distrobox &&
@@ -397,6 +422,8 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
                 {requiredFields.map((field) => {
                   const value = activeValues[field.key] ?? "";
                   const inputId = `recomp-${activeTool.id}-${field.key}`;
+                  const supportsNspPick =
+                    activeTool.platform === "Switch" && field.key === "exefs_romfs_dir";
                   return (
                     <div key={field.key} className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
@@ -404,7 +431,9 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
                           htmlFor={inputId}
                           className="block text-xs font-medium text-neutral-700 dark:text-neutral-300"
                         >
-                          {field.label}
+                          {supportsNspPick
+                            ? `${field.label} or .NSP`
+                            : field.label}
                           {field.required && (
                             <span className="ml-0.5 text-red-600 dark:text-red-400">*</span>
                           )}
@@ -441,14 +470,138 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
                             className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
                           >
                             <FolderSearch className="h-3.5 w-3.5" />
-                            Browse
+                            {supportsNspPick ? "Folder" : "Browse"}
+                          </button>
+                        )}
+                        {supportsNspPick && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const picked = await onPickPath(
+                                "file",
+                                "Select Nintendo Switch .NSP File",
+                                field.default_dir || "$ROMS/switch",
+                                ["nsp"]
+                              );
+                              if (picked) {
+                                onUpdateInput(activeTool.id, field.key, picked);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                          >
+                            <FileArchive className="h-3.5 w-3.5" />
+                            Pick .NSP
                           </button>
                         )}
                       </div>
                       {field.help_text && (
                         <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                          {field.help_text}
+                          {supportsNspPick
+                            ? `${field.help_text} You can also select a base .nsp file directly — Hand Compiled will extract exefs/ and romfs/ via hactool before compiling.`
+                            : field.help_text}
                         </p>
+                      )}
+
+                      {supportsNspPick && isSwitchNspSelected && (
+                        <div className="mt-2 space-y-3 rounded-lg border border-blue-200 bg-blue-50/50 p-3.5 dark:border-blue-900/60 dark:bg-blue-950/20">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-900 dark:text-blue-200">
+                              <FileArchive className="h-3.5 w-3.5" />
+                              Automatic .NSP Extraction (hactool)
+                            </span>
+                            <span className="text-[11px] text-blue-700 dark:text-blue-300">
+                              Temporary .nca files cleaned up automatically
+                            </span>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <label
+                                htmlFor={`recomp-${activeTool.id}-update-nsp`}
+                                className="block text-xs font-medium text-neutral-700 dark:text-neutral-300"
+                              >
+                                Update .NSP (optional)
+                              </label>
+                              <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
+                                $ROMS/switch
+                              </span>
+                            </div>
+                            <div className="flex gap-2">
+                              <input
+                                id={`recomp-${activeTool.id}-update-nsp`}
+                                value={activeValues["update_nsp"] ?? ""}
+                                onChange={(e) =>
+                                  onUpdateInput(activeTool.id, "update_nsp", e.target.value)
+                                }
+                                placeholder="Optional update .nsp to merge via --basenca"
+                                className="flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 font-mono text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-blue-600 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const picked = await onPickPath(
+                                    "file",
+                                    "Select Switch Update .NSP (Optional)",
+                                    "$ROMS/switch",
+                                    ["nsp"]
+                                  );
+                                  if (picked) {
+                                    onUpdateInput(activeTool.id, "update_nsp", picked);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                              >
+                                <FolderSearch className="h-3.5 w-3.5" />
+                                Browse
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <label
+                                htmlFor={`recomp-${activeTool.id}-prod-keys`}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-neutral-700 dark:text-neutral-300"
+                              >
+                                <KeyRound className="h-3 w-3" />
+                                Switch prod.keys
+                                <span className="text-red-600 dark:text-red-400">*</span>
+                              </label>
+                              <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
+                                $KEYS
+                              </span>
+                            </div>
+                            <div className="flex gap-2">
+                              <input
+                                id={`recomp-${activeTool.id}-prod-keys`}
+                                value={activeValues["prod_keys"] ?? ""}
+                                onChange={(e) =>
+                                  onUpdateInput(activeTool.id, "prod_keys", e.target.value)
+                                }
+                                placeholder="~/HandCompiled/keys/prod.keys"
+                                className="flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 font-mono text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-blue-600 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const picked = await onPickPath(
+                                    "file",
+                                    "Select Switch prod.keys",
+                                    "$KEYS",
+                                    ["keys"]
+                                  );
+                                  if (picked) {
+                                    onUpdateInput(activeTool.id, "prod_keys", picked);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                              >
+                                <FolderSearch className="h-3.5 w-3.5" />
+                                Browse
+                              </button>
+                            </div>
+                          </div>
+                        </div>
                       )}
                     </div>
                   );

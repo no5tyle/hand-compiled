@@ -4,6 +4,7 @@ pub mod deps;
 pub mod distro;
 pub mod installer;
 pub mod manifest;
+pub mod nsp;
 pub mod ports;
 pub mod runner;
 pub mod steam_grid;
@@ -32,6 +33,7 @@ use crate::installer::{check_all_tools_status, install_or_update_tool, ToolInsta
 use crate::manifest::{
     load_library, parse_manifest_file, save_library, upsert_manifest_in_vec, RecompManifest,
 };
+use crate::nsp::detect_switch_prod_keys;
 use crate::ports::install_game_port;
 use crate::runner::{launch_standalone_game, start_recompiler_job, JobManager};
 use crate::steam_grid::{fetch_steamgriddb_artwork, steam_grid_dir_from_vdf, ArtworkFetchResult};
@@ -99,6 +101,12 @@ async fn detect_port_required_files(
         return Ok(HashMap::new());
     };
     Ok(detect_prefilled_required_files(&port.required_files, &dirs))
+}
+
+#[tauri::command]
+async fn detect_switch_keys(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let cfg = state.config.lock().await.clone();
+    Ok(detect_switch_prod_keys(&cfg.user_data_root))
 }
 
 #[tauri::command]
@@ -497,6 +505,7 @@ pub fn run() {
             get_user_directories,
             resolve_user_folder_token,
             detect_port_required_files,
+            detect_switch_keys,
             get_system_environment,
             get_library,
             sync_recompiler_catalog,

@@ -756,6 +756,13 @@ export const api = {
     return invoke<Record<string, string>>("detect_port_required_files", { portId });
   },
 
+  async detectSwitchKeys(): Promise<string | null> {
+    if (!isTauriRuntime()) {
+      return "~/HandCompiled/keys/prod.keys";
+    }
+    return invoke<string | null>("detect_switch_keys");
+  },
+
   async getSystemEnvironment(): Promise<SystemEnvironment> {
     if (!isTauriRuntime()) {
       return {

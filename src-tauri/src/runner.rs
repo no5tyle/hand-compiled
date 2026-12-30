@@ -17,6 +17,9 @@ use crate::manifest::{
     discover_compiled_binary, load_library, render_args_template, render_string_template,
     save_library, upsert_manifest_in_vec, write_generated_manifest, RecompManifest, RecompMode,
 };
+use crate::nsp::{
+    build_nsp_extract_and_recomp_script, detect_switch_prod_keys, is_nsp_path,
+};
 
 pub const EVENT_JOB_STARTED: &str = "recomp:job-started";
 pub const EVENT_JOB_LOG: &str = "recomp:log";
@@ -213,15 +216,67 @@ pub async fn start_recompiler_job(
         .get("output_dir")
         .map(|s| shellexpand::tilde(s).into_owned());
 
-    let plan = build_execution_plan(
-        &recomp.command,
-        &args,
-        recomp.working_dir.as_deref(),
-        recomp.env.clone(),
-        recomp.prefer_distrobox,
-        &env_info,
-        &cfg,
-    );
+    let nsp_input = inputs
+        .get("exefs_romfs_dir")
+        .map(|s| s.trim())
+        .filter(|s| is_nsp_path(s));
+
+    let plan = if let Some(base_nsp) = nsp_input {
+        let keys_path = inputs
+            .get("prod_keys")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| detect_switch_prod_keys(&cfg.user_data_root))
+            .ok_or_else(|| {
+                "Switch .nsp extraction requires prod.keys. Place prod.keys in ~/HandCompiled/keys/prod.keys or select it in the NSP extraction panel."
+                    .to_string()
+            })?;
+
+        let update_nsp = inputs
+            .get("update_nsp")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty());
+
+        let extracted_dir = output_dir
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|d| PathBuf::from(d).join(".nsp_extracted"))
+            .unwrap_or_else(|| {
+                crate::config::default_data_dir()
+                    .join("nsp-extracted")
+                    .join(&manifest.id)
+            });
+
+        let script = build_nsp_extract_and_recomp_script(
+            base_nsp,
+            update_nsp,
+            &keys_path,
+            &extracted_dir,
+            &recomp.command,
+            &args,
+            base_nsp,
+        );
+
+        build_execution_plan(
+            "sh",
+            &["-c".to_string(), script],
+            recomp.working_dir.as_deref(),
+            recomp.env.clone(),
+            recomp.prefer_distrobox,
+            &env_info,
+            &cfg,
+        )
+    } else {
+        build_execution_plan(
+            &recomp.command,
+            &args,
+            recomp.working_dir.as_deref(),
+            recomp.env.clone(),
+            recomp.prefer_distrobox,
+            &env_info,
+            &cfg,
+        )
+    };
 
     let post_compile = Some(PostCompileContext {
         source_manifest: manifest.clone(),
