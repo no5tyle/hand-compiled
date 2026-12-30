@@ -227,12 +227,18 @@ fn make_executable(path: &Path) {
 fn make_executable(_path: &Path) {}
 
 fn emit_log(app: &AppHandle, job_id: &str, stream: &str, line: impl Into<String>) {
+    let raw = line.into();
+    let safe_line = if stream == "stdout" || stream == "stderr" {
+        crate::storage::sanitize_log_line_for_pr(&raw, None)
+    } else {
+        raw
+    };
     let _ = app.emit(
         EVENT_JOB_LOG,
         JobLogEvent {
             job_id: job_id.to_string(),
             stream: stream.to_string(),
-            line: line.into(),
+            line: safe_line,
             timestamp: Utc::now().to_rfc3339(),
         },
     );
@@ -813,23 +819,54 @@ async fn run_port_install_pipeline(
 
             let mut build_cmd = Command::new(&plan.program);
             crate::distro::sanitize_tokio_command(&mut build_cmd);
-            let out = build_cmd
+            let mut child = build_cmd
                 .args(&plan.args)
                 .stdin(Stdio::null())
-                .output()
-                .await
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
                 .map_err(|e| format!("Failed to run build recipe: {e}"))?;
 
-            for line in String::from_utf8_lossy(&out.stdout).lines() {
-                emit_log(app, job_id, "stdout", line);
+            let stdout_handle = child.stdout.take().map(|out| {
+                let app_clone = app.clone();
+                let jid = job_id.to_string();
+                tokio::spawn(async move {
+                    use tokio::io::{AsyncBufReadExt, BufReader};
+                    let mut lines = BufReader::new(out).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        emit_log(&app_clone, &jid, "stdout", line);
+                    }
+                })
+            });
+
+            let stderr_handle = child.stderr.take().map(|err| {
+                let app_clone = app.clone();
+                let jid = job_id.to_string();
+                tokio::spawn(async move {
+                    use tokio::io::{AsyncBufReadExt, BufReader};
+                    let mut lines = BufReader::new(err).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        emit_log(&app_clone, &jid, "stderr", line);
+                    }
+                })
+            });
+
+            let status = child
+                .wait()
+                .await
+                .map_err(|e| format!("Failed waiting for build recipe: {e}"))?;
+
+            if let Some(h) = stdout_handle {
+                let _ = h.await;
             }
-            for line in String::from_utf8_lossy(&out.stderr).lines() {
-                emit_log(app, job_id, "stderr", line);
+            if let Some(h) = stderr_handle {
+                let _ = h.await;
             }
-            if !out.status.success() {
+
+            if !status.success() {
                 return Err(format!(
                     "Build recipe failed with exit code {:?}",
-                    out.status.code()
+                    status.code()
                 ));
             }
 
