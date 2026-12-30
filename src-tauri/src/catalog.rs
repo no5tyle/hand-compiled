@@ -284,6 +284,20 @@ pub fn merge_catalog_into_library(
     library: &mut Vec<RecompManifest>,
     catalog_recompilers: Vec<RecompManifest>,
 ) -> usize {
+    let incoming_ids: std::collections::HashSet<String> = catalog_recompilers
+        .iter()
+        .filter(|e| e.mode == RecompMode::CliRecompiler)
+        .map(|e| e.id.clone())
+        .collect();
+
+    // Remove previously-synced catalog recompilers that are no longer in the catalog,
+    // while preserving user-created custom tools (version == "custom") and all standalone games.
+    library.retain(|m| {
+        m.mode != RecompMode::CliRecompiler
+            || m.version == "custom"
+            || incoming_ids.contains(&m.id)
+    });
+
     let mut count = 0;
     for entry in catalog_recompilers {
         if entry.mode != RecompMode::CliRecompiler {
