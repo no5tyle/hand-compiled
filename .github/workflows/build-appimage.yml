@@ -2,7 +2,7 @@ name: Build Linux AppImage
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
     tags: ["v*"]
   pull_request:
     branches: [main]
@@ -14,6 +14,7 @@ permissions:
 jobs:
   test:
     name: Test Frontend & Rust Backend
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
@@ -93,29 +94,54 @@ jobs:
       - name: Determine release version tag
         id: version
         run: |
+          SHORT_SHA="${GITHUB_SHA:0:7}"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF_NAME}"
+            SEMVER="${TAG#v}"
+            BRANCH="main"
+            IS_PRERELEASE="false"
+            ASSET_NAME="Hand-Compiled-${TAG}-amd64.AppImage"
           elif [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == "refs/heads/main" ]]; then
             TAG="v0.1.${GITHUB_RUN_NUMBER}"
+            SEMVER="${TAG#v}"
+            BRANCH="main"
+            IS_PRERELEASE="false"
+            ASSET_NAME="Hand-Compiled-${TAG}-amd64.AppImage"
+          elif [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == refs/heads/* ]]; then
+            BRANCH="${GITHUB_REF_NAME}"
+            SLUG="$(printf '%s' "$BRANCH" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/-+/-/g; s/^-|-$//g')"
+            TAG="branch-${SLUG}"
+            SEMVER="0.1.0-branch.${GITHUB_RUN_NUMBER}"
+            IS_PRERELEASE="true"
+            ASSET_NAME="Hand-Compiled-${TAG}-${SHORT_SHA}-amd64.AppImage"
           else
+            BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
             TAG="v0.1.0-dev.${GITHUB_RUN_NUMBER}"
+            SEMVER="${TAG#v}"
+            IS_PRERELEASE="true"
+            ASSET_NAME="Hand-Compiled-${TAG}-amd64.AppImage"
           fi
-          SEMVER="${TAG#v}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
+          echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "asset_name=${ASSET_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Build AppImage via Tauri CLI
         env:
           NO_STRIP: "true"
           APPIMAGE_EXTRACT_AND_RUN: "1"
           HAND_COMPILED_RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          HAND_COMPILED_BRANCH: ${{ steps.version.outputs.branch }}
+          HAND_COMPILED_COMMIT_SHA: ${{ steps.version.outputs.short_sha }}
         run: npx tauri build --bundles appimage --config "{\"version\":\"${{ steps.version.outputs.semver }}\"}"
 
       - name: Normalize AppImage filename & generate SHA256 checksums
         run: |
           cd src-tauri/target/release/bundle/appimage
           BUILT_APPIMAGE="$(ls -1 *.AppImage | head -n 1)"
-          FINAL_NAME="Hand-Compiled-${{ steps.version.outputs.tag }}-amd64.AppImage"
+          FINAL_NAME="${{ steps.version.outputs.asset_name }}"
           if [ "$BUILT_APPIMAGE" != "$FINAL_NAME" ]; then
             mv "$BUILT_APPIMAGE" "$FINAL_NAME"
           fi
@@ -131,24 +157,43 @@ jobs:
             src-tauri/target/release/bundle/appimage/SHA256SUMS.txt
           if-no-files-found: error
 
-      - name: Publish GitHub Release on main push or version tag
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+      - name: Publish GitHub Release (main / tags) or Branch Pre-release
+        if: github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/') || startsWith(github.ref, 'refs/tags/v'))
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ steps.version.outputs.tag }}"
-          SHORT_SHA="${GITHUB_SHA:0:7}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" \
-              src-tauri/target/release/bundle/appimage/*.AppImage \
-              src-tauri/target/release/bundle/appimage/SHA256SUMS.txt \
-              --clobber
+          BRANCH="${{ steps.version.outputs.branch }}"
+          SHORT_SHA="${{ steps.version.outputs.short_sha }}"
+          IS_PRE="${{ steps.version.outputs.is_prerelease }}"
+
+          if [[ "$IS_PRE" == "false" ]]; then
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" \
+                src-tauri/target/release/bundle/appimage/*.AppImage \
+                src-tauri/target/release/bundle/appimage/SHA256SUMS.txt \
+                --clobber
+            else
+              gh release create "$TAG" \
+                src-tauri/target/release/bundle/appimage/*.AppImage \
+                src-tauri/target/release/bundle/appimage/SHA256SUMS.txt \
+                --target "$GITHUB_SHA" \
+                --title "Hand Compiled $TAG ($SHORT_SHA)" \
+                --generate-notes \
+                --latest
+            fi
           else
+            # Rolling pre-release for testing non-main branches in-app
+            NOTES=$(printf "Pre-release test build for branch \`%s\`.\n\n- branch: %s\n- commit: %s\n- run: %s\n" "$BRANCH" "$BRANCH" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER")
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release delete "$TAG" --yes --cleanup-tag || true
+            fi
             gh release create "$TAG" \
               src-tauri/target/release/bundle/appimage/*.AppImage \
               src-tauri/target/release/bundle/appimage/SHA256SUMS.txt \
               --target "$GITHUB_SHA" \
-              --title "Hand Compiled $TAG ($SHORT_SHA)" \
-              --generate-notes \
-              --latest
+              --title "Branch: $BRANCH ($SHORT_SHA)" \
+              --notes "$NOTES" \
+              --prerelease \
+              --latest=false
           fi

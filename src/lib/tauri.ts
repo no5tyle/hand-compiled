@@ -27,6 +27,7 @@ import type {
   SteamUserProfile,
   SystemEnvironment,
   ToolInstallStatus,
+  UpdateChannelOption,
   UpdateCheckResult,
   UpdateInstallResult,
   UpdateProgressEvent,
@@ -65,6 +66,7 @@ let mockConfig: LauncherConfig = {
     "https://raw.githubusercontent.com/no5tyle/hand-compiled-catalog/main/catalog.json",
   big_picture_fullscreen: false,
   check_updates_on_launch: true,
+  update_channel: "main",
 };
 
 let mockMmapZero = false;
@@ -1316,17 +1318,39 @@ export const api = {
     return invoke<string>("get_app_version");
   },
 
-  async checkAppUpdate(): Promise<UpdateCheckResult> {
+  async listAppUpdateChannels(): Promise<UpdateChannelOption[]> {
     if (!isTauriRuntime()) {
+      return [
+        {
+          id: "main",
+          label: "main — Stable (v0.1.32)",
+          tag_name: "v0.1.32",
+          is_prerelease: false,
+          commit_sha: "2735d39",
+          published_at: new Date().toISOString(),
+        },
+      ];
+    }
+    return invoke<UpdateChannelOption[]>("list_app_update_channels");
+  },
+
+  async checkAppUpdate(channel?: string | null): Promise<UpdateCheckResult> {
+    if (!isTauriRuntime()) {
+      const ch = channel?.trim() || mockConfig.update_channel || "main";
       return {
         current_version: "v0.1.0",
-        latest_version: "v0.1.0",
-        update_available: false,
-        release_name: "Hand Compiled v0.1.0",
+        current_branch: "main",
+        current_commit: null,
+        channel: ch,
+        latest_version: ch === "main" ? "v0.1.0" : `${ch}@abc1234`,
+        target_commit: null,
+        is_prerelease: ch !== "main",
+        update_available: ch !== "main",
+        release_name: ch === "main" ? "Hand Compiled v0.1.0" : `Branch: ${ch}`,
         release_notes: "",
         release_url: "https://github.com/no5tyle/hand-compiled/releases/latest",
         published_at: new Date().toISOString(),
-        asset_name: "Hand.Compiled_0.1.0_amd64.AppImage",
+        asset_name: "Hand-Compiled-v0.1.0-amd64.AppImage",
         asset_url: null,
         asset_size: null,
         checksums_url: null,
@@ -1334,7 +1358,9 @@ export const api = {
         appimage_path: null,
       };
     }
-    return invoke<UpdateCheckResult>("check_app_update");
+    return invoke<UpdateCheckResult>("check_app_update", {
+      channel: channel ?? null,
+    });
   },
 
   async installAppUpdate(info: UpdateCheckResult): Promise<UpdateInstallResult> {

@@ -6,6 +6,7 @@ import {
   ExternalLink,
   FolderSearch,
   Gamepad2,
+  GitBranch,
   HardDrive,
   Monitor,
   Moon,
@@ -23,6 +24,7 @@ import type {
   SteamUserProfile,
   SystemEnvironment,
   ThemePreference,
+  UpdateChannelOption,
   UpdateCheckResult,
   UpdateProgressEvent,
 } from "../types";
@@ -42,11 +44,15 @@ interface SettingsViewProps {
   onPickUserDataRoot: () => Promise<string | null>;
   onRescaffoldUserDirs: () => Promise<void>;
   appVersion: string;
+  updateChannels: UpdateChannelOption[];
+  loadingChannels: boolean;
   updateInfo: UpdateCheckResult | null;
   checkingUpdate: boolean;
   installingUpdate: boolean;
   updateProgress: UpdateProgressEvent | null;
   updateReadyToRestart: boolean;
+  onRefreshChannels: () => Promise<void>;
+  onSelectUpdateChannel: (channel: string) => Promise<void>;
   onCheckForUpdates: () => Promise<void>;
   onInstallUpdate: () => Promise<void>;
   onRelaunchApp: () => Promise<void>;
@@ -113,11 +119,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onPickUserDataRoot,
   onRescaffoldUserDirs,
   appVersion,
+  updateChannels,
+  loadingChannels,
   updateInfo,
   checkingUpdate,
   installingUpdate,
   updateProgress,
   updateReadyToRestart,
+  onRefreshChannels,
+  onSelectUpdateChannel,
   onCheckForUpdates,
   onInstallUpdate,
   onRelaunchApp,
@@ -315,6 +325,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <code className="font-mono text-neutral-800 dark:text-neutral-200">
                       {updateInfo?.current_version || appVersion}
                     </code>
+                    {updateInfo?.current_branch &&
+                      updateInfo.current_branch !== "main" && (
+                        <span className="ml-1.5 inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                          <GitBranch className="h-2.5 w-2.5" />
+                          {updateInfo.current_branch}
+                          {updateInfo.current_commit
+                            ? `@${updateInfo.current_commit}`
+                            : ""}
+                        </span>
+                      )}
                     {updateInfo?.appimage_path && (
                       <span>
                         {" "}
@@ -374,6 +394,59 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       Download {updateInfo.latest_version}
                     </a>
                   ) : null}
+                </div>
+              </div>
+
+              {/* Release Branch / Channel Selector */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="settings-update-channel"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-700 dark:text-neutral-300"
+                  >
+                    <GitBranch className="h-3.5 w-3.5 text-neutral-500" />
+                    Release branch
+                  </label>
+                  <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                    Switch to a non-main branch to test PR pre-releases
+                  </span>
+                </div>
+                <div className="flex gap-2">
+                  <select
+                    id="settings-update-channel"
+                    value={config.update_channel || "main"}
+                    disabled={checkingUpdate || installingUpdate}
+                    onChange={(e) => onSelectUpdateChannel(e.target.value)}
+                    className="flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 focus:border-blue-600 focus:outline-none disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                  >
+                    {updateChannels.length === 0 && (
+                      <option value="main">main — Stable</option>
+                    )}
+                    {updateChannels.map((ch) => (
+                      <option key={ch.id} value={ch.id}>
+                        {ch.is_prerelease ? `[PR / Test] ${ch.label}` : ch.label}
+                      </option>
+                    ))}
+                    {config.update_channel &&
+                      config.update_channel !== "main" &&
+                      !updateChannels.some((c) => c.id === config.update_channel) && (
+                        <option value={config.update_channel}>
+                          [PR / Test] {config.update_channel}
+                        </option>
+                      )}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={loadingChannels || installingUpdate}
+                    onClick={() => onRefreshChannels()}
+                    title="Refresh available branch pre-releases from GitHub"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${loadingChannels ? "animate-spin" : ""}`}
+                    />
+                    Refresh
+                  </button>
                 </div>
               </div>
 
