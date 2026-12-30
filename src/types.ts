@@ -146,7 +146,13 @@ export interface ScaffoldedDirectories {
   firmware: string;
   saves: string;
   mods: string;
+  logs: string;
   tokens: Record<string, string>;
+}
+
+export interface ExportedLogResult {
+  file_path: string;
+  line_count: number;
 }
 
 export interface LauncherConfig {

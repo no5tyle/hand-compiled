@@ -84,6 +84,7 @@ export default function App() {
   const [lastFinished, setLastFinished] = useState<JobFinishedEvent | null>(null);
   const [logs, setLogs] = useState<JobLogEvent[]>([]);
   const [isRunning, setIsRunning] = useState(false);
+  const [autoSaveLogs, setAutoSaveLogs] = useState(false);
   const [fixingMmap, setFixingMmap] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
@@ -314,6 +315,36 @@ export default function App() {
       setSyncingCatalog(false);
     }
   }, [notify]);
+
+  const handleExportJobLog = useCallback(async (): Promise<string | null> => {
+    try {
+      const formattedLines = logs.map(
+        (l) => `[${l.timestamp.slice(11, 19)}] [${l.stream}] ${l.line}`
+      );
+      const res = await api.exportJobLog({
+        manifest_id: currentJob?.manifest_id || lastFinished?.manifest_id || "hand-compiled",
+        title: currentJob?.title || "Build Console",
+        command_preview: currentJob?.command_preview || "",
+        via_distrobox: Boolean(currentJob?.via_distrobox),
+        container: currentJob?.container ?? null,
+        exit_code: lastFinished?.exit_code ?? null,
+        duration_ms: lastFinished?.duration_ms ?? null,
+        lines: formattedLines,
+      });
+      notify(`Saved PR log (${res.line_count} lines) to ${res.file_path}`, "success");
+      return res.file_path;
+    } catch (err) {
+      notify(String(err), "error");
+      return null;
+    }
+  }, [logs, currentJob, lastFinished, notify]);
+
+  useEffect(() => {
+    if (!autoSaveLogs || isRunning || !lastFinished || logs.length === 0) return;
+    handleExportJobLog();
+    // Only auto-export once per finished job
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastFinished?.job_id, autoSaveLogs]);
 
   const handleInstallPort = useCallback(
     async (
@@ -791,6 +822,9 @@ export default function App() {
             lastFinished={lastFinished}
             logs={logs}
             isRunning={isRunning}
+            autoSaveLogs={autoSaveLogs}
+            onToggleAutoSaveLogs={setAutoSaveLogs}
+            onExportLog={handleExportJobLog}
             onCancelJob={() => {
               if (currentJob) api.cancelJob(currentJob.job_id);
             }}

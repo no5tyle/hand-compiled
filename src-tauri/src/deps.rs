@@ -27,6 +27,8 @@ pub struct DependencyProbe {
     #[serde(default)]
     pub link_lib: Option<String>,
     #[serde(default)]
+    pub shared_lib: Option<String>,
+    #[serde(default)]
     pub fc_match: Option<String>,
 }
 
@@ -46,10 +48,19 @@ pub struct SymlinkShim {
     pub alias: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HeaderGitShim {
+    pub repo_url: String,
+    pub source_path: String,
+    pub dest_name: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DistroShim {
     #[serde(default)]
     pub symlink_if_missing: Option<SymlinkShim>,
+    #[serde(default)]
+    pub install_header_from_git: Option<HeaderGitShim>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -286,7 +297,8 @@ fn build_probe_condition(spec: &ParsedDepSpec, def: &DependencyDefinition, shim_
     }
     if let Some(ref header) = p.header {
         checks.push(format!(
-            "( [ -f /usr/include/{h} ] || [ -f /usr/local/include/{h} ] || [ -f /usr/include/x86_64-linux-gnu/{h} ] )",
+            "( [ -f {shim}/include/{h} ] || [ -f /usr/include/{h} ] || [ -f /usr/local/include/{h} ] || [ -f /usr/include/x86_64-linux-gnu/{h} ] )",
+            shim = shell_single_quote(shim_dir),
             h = header
         ));
     }
@@ -295,6 +307,13 @@ fn build_probe_condition(spec: &ParsedDepSpec, def: &DependencyDefinition, shim_
             "( [ -f {shim}/lib{lib}.so ] || [ -f /usr/lib64/lib{lib}.so ] || [ -f /usr/lib/lib{lib}.so ] || [ -f /usr/lib/x86_64-linux-gnu/lib{lib}.so ] )",
             shim = shell_single_quote(shim_dir),
             lib = lib
+        ));
+    }
+    if let Some(ref slib) = p.shared_lib {
+        checks.push(format!(
+            "( (ldconfig -p 2>/dev/null | grep -Fq {s}) || [ -e /usr/lib64/{raw} ] || [ -e /usr/lib/{raw} ] || [ -e /usr/lib/x86_64-linux-gnu/{raw} ] )",
+            s = shell_single_quote(slib),
+            raw = slib
         ));
     }
     if let Some(ref fc) = p.fc_match {
@@ -497,13 +516,35 @@ pub fn build_auto_install_prelude(
                 lines.push(format!(
                     "  if [ ! -f /usr/lib64/{alias} ] && [ ! -f /usr/lib/{alias} ] && [ ! -f \"$HC_SHIM_DIR/{alias}\" ]; then"
                 ));
-                lines.push(format!(
-                    "    for d in /usr/lib64 /usr/lib /usr/lib/x86_64-linux-gnu; do"
-                ));
+                lines.push(
+                    "    for d in /usr/lib64 /usr/lib /usr/lib/x86_64-linux-gnu; do".to_string(),
+                );
                 lines.push(format!(
                     "      if [ -f \"$d/{target}\" ]; then ln -sf \"$d/{target}\" \"$HC_SHIM_DIR/{alias}\"; echo \"==> Applied {distro_key} linker shim: {alias} -> $d/{target}\"; break; fi"
                 ));
                 lines.push("    done".to_string());
+                lines.push("  fi".to_string());
+                lines.push("fi".to_string());
+            }
+            if let Some(ref hdr) = shim.install_header_from_git {
+                let dest = &hdr.dest_name;
+                let src_path = &hdr.source_path;
+                let repo_q = shell_single_quote(&hdr.repo_url);
+                let tool_id = &parsed.id;
+                lines.push(format!("if [ \"$HC_DISTRO\" = '{}' ]; then", distro_key));
+                lines.push(format!(
+                    "  if [ ! -f /usr/include/{dest} ] && [ ! -f \"$HC_SHIM_DIR/include/{dest}\" ]; then"
+                ));
+                lines.push("    mkdir -p \"$HC_SHIM_DIR/include\" \"$HC_TOOLS_DIR/headers\"".to_string());
+                lines.push(format!(
+                    "    HC_HDR_SRC=\"$HC_TOOLS_DIR/headers/{tool_id}\""
+                ));
+                lines.push(format!(
+                    "    if [ -d \"$HC_HDR_SRC/.git\" ]; then git -C \"$HC_HDR_SRC\" pull --ff-only; else git clone --depth 1 {repo_q} \"$HC_HDR_SRC\"; fi"
+                ));
+                lines.push(format!(
+                    "    cp \"$HC_HDR_SRC/{src_path}\" \"$HC_SHIM_DIR/include/{dest}\" && echo \"==> Installed {distro_key} header shim: {dest}\""
+                ));
                 lines.push("  fi".to_string());
                 lines.push("fi".to_string());
             }
@@ -512,6 +553,10 @@ pub fn build_auto_install_prelude(
 
     lines.push(
         "if [ -n \"$(ls -A \"$HC_SHIM_DIR\" 2>/dev/null)\" ]; then export LIBRARY_PATH=\"$HC_SHIM_DIR:${LIBRARY_PATH:-}\"; export CMAKE_LIBRARY_PATH=\"$HC_SHIM_DIR:${CMAKE_LIBRARY_PATH:-}\"; export LDFLAGS=\"-L$HC_SHIM_DIR ${LDFLAGS:-}\"; fi"
+            .to_string(),
+    );
+    lines.push(
+        "if [ -d \"$HC_SHIM_DIR/include\" ]; then export CPATH=\"$HC_SHIM_DIR/include:${CPATH:-}\"; export CMAKE_INCLUDE_PATH=\"$HC_SHIM_DIR/include:${CMAKE_INCLUDE_PATH:-}\"; fi"
             .to_string(),
     );
 

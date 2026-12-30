@@ -40,8 +40,8 @@ use crate::steam_vdf::{
     SteamInjectResult, SteamShortcutRequest, SteamUserProfile,
 };
 use crate::storage::{
-    detect_prefilled_required_files, resolve_folder_token, scaffold_user_directories,
-    ScaffoldedDirectories,
+    detect_prefilled_required_files, export_pr_log_file, resolve_folder_token,
+    scaffold_user_directories, ExportedLogResult, ScaffoldedDirectories,
 };
 use crate::sysctl::{apply_mmap_min_addr_zero, check_mmap_min_addr, MmapApplyResult, MmapStatus};
 
@@ -181,6 +181,42 @@ async fn check_entry_dependencies(
 async fn diagnose_build_logs(lines: Vec<String>) -> Result<Vec<LogDependencyHint>, String> {
     let registry = load_cached_or_fallback_dependencies();
     Ok(analyze_logs_for_missing_deps(&lines, &registry))
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct ExportJobLogRequest {
+    manifest_id: String,
+    title: String,
+    command_preview: String,
+    via_distrobox: bool,
+    container: Option<String>,
+    exit_code: Option<i32>,
+    duration_ms: Option<u64>,
+    lines: Vec<String>,
+}
+
+#[tauri::command]
+async fn export_job_log(
+    state: State<'_, AppState>,
+    request: ExportJobLogRequest,
+) -> Result<ExportedLogResult, String> {
+    let cfg = state.config.lock().await.clone();
+    let dirs = scaffold_user_directories(&cfg.user_data_root)?;
+    let env_info = detect_environment(&cfg.distrobox_container);
+    export_pr_log_file(
+        &PathBuf::from(&dirs.logs),
+        &request.manifest_id,
+        &request.title,
+        &request.command_preview,
+        &env_info.hardware_profile,
+        &env_info.distro_name,
+        env_info.is_immutable,
+        request.via_distrobox,
+        request.container.as_deref(),
+        request.exit_code,
+        request.duration_ms,
+        &request.lines,
+    )
 }
 
 #[tauri::command]
@@ -469,6 +505,7 @@ pub fn run() {
             get_dependency_registry,
             check_entry_dependencies,
             diagnose_build_logs,
+            export_job_log,
             install_port_recipe,
             get_tool_statuses,
             install_recompiler_tool,

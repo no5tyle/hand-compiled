@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
   ExternalLink,
   Loader2,
   OctagonX,
@@ -23,6 +24,9 @@ interface ConsoleViewProps {
   lastFinished: JobFinishedEvent | null;
   logs: JobLogEvent[];
   isRunning: boolean;
+  autoSaveLogs: boolean;
+  onToggleAutoSaveLogs: (enabled: boolean) => void;
+  onExportLog: () => Promise<string | null>;
   onCancelJob: () => void;
   onClearLogs: () => void;
   onInjectOutputToSteam: (binaryPath: string, title: string) => void;
@@ -34,6 +38,9 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
   lastFinished,
   logs,
   isRunning,
+  autoSaveLogs,
+  onToggleAutoSaveLogs,
+  onExportLog,
   onCancelJob,
   onClearLogs,
   onInjectOutputToSteam,
@@ -41,6 +48,8 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
 }) => {
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const [depHints, setDepHints] = useState<LogDependencyHint[]>([]);
+  const [exporting, setExporting] = useState(false);
+  const [lastExportPath, setLastExportPath] = useState<string | null>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -96,7 +105,40 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <label
+            title="Automatically write sanitized build/launch logs to ~/HandCompiled/logs/ when a run finishes"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1.5 text-xs font-medium text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300"
+          >
+            <input
+              type="checkbox"
+              checked={autoSaveLogs}
+              onChange={(e) => onToggleAutoSaveLogs(e.target.checked)}
+              className="h-3.5 w-3.5 rounded accent-blue-600"
+            />
+            Save logs to file
+          </label>
+
+          {logs.length > 0 && (
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={async () => {
+                setExporting(true);
+                try {
+                  const savedPath = await onExportLog();
+                  if (savedPath) setLastExportPath(savedPath);
+                } finally {
+                  setExporting(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {exporting ? "Exporting..." : "Export PR Log"}
+            </button>
+          )}
+
           {isRunning && (
             <button
               type="button"
@@ -139,7 +181,10 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
 
           <button
             type="button"
-            onClick={onClearLogs}
+            onClick={() => {
+              setLastExportPath(null);
+              onClearLogs();
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
           >
             <Trash2 className="h-3.5 w-3.5" />
@@ -147,6 +192,13 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
           </button>
         </div>
       </div>
+
+      {lastExportPath && (
+        <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900 dark:border-emerald-900/70 dark:bg-emerald-950/35 dark:text-emerald-200">
+          Saved sanitized PR verification log to{" "}
+          <code className="font-mono font-semibold">{lastExportPath}</code>
+        </div>
+      )}
 
       {/* Log Stream */}
       <div className="bp-scroll flex-1 overflow-y-auto rounded-xl border border-neutral-200 bg-neutral-50 p-4 font-mono text-xs leading-relaxed dark:border-neutral-800 dark:bg-[#111317]">

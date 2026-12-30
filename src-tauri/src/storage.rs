@@ -25,6 +25,7 @@ installing ports or running static recompilers:
   firmware/  ($FIRMWARE)     Console firmware dumps (e.g. firmware/switch/ for Switch NCAs)
   saves/     ($SAVES)        Shared save data and exports
   mods/      ($MODS)         Texture packs and LayeredFS mods
+  logs/                      Exported build & launch verification logs for catalog PRs
 
 You can always browse to any other folder or SD card during installation if your
 files are stored elsewhere, or change this root directory in Settings -> General.
@@ -39,6 +40,7 @@ pub struct ScaffoldedDirectories {
     pub firmware: String,
     pub saves: String,
     pub mods: String,
+    pub logs: String,
     pub tokens: HashMap<String, String>,
 }
 
@@ -65,8 +67,9 @@ pub fn scaffold_user_directories(root_str: &str) -> Result<ScaffoldedDirectories
     let firmware = root_path.join("firmware");
     let saves = root_path.join("saves");
     let mods = root_path.join("mods");
+    let logs = root_path.join("logs");
 
-    for dir in [&root_path, &roms, &bios, &keys, &firmware, &saves, &mods] {
+    for dir in [&root_path, &roms, &bios, &keys, &firmware, &saves, &mods, &logs] {
         fs::create_dir_all(dir)
             .map_err(|e| format!("Failed to scaffold directory {}: {e}", dir.display()))?;
     }
@@ -110,7 +113,114 @@ pub fn scaffold_user_directories(root_str: &str) -> Result<ScaffoldedDirectories
         firmware: firmware_s,
         saves: saves_s,
         mods: mods_s,
+        logs: logs.to_string_lossy().to_string(),
         tokens,
+    })
+}
+
+/// Redacts local usernames and hex key/token material so exported verification logs
+/// can be safely attached to public GitHub Pull Requests.
+pub fn sanitize_log_line_for_pr(line: &str, home_dir: Option<&str>) -> String {
+    let mut out = line.to_string();
+    if let Some(home) = home_dir.filter(|h| h.len() > 1) {
+        out = out.replace(home, "~");
+    }
+    let lower = out.to_lowercase();
+    if lower.contains("prod.keys") && out.contains('=') {
+        return "[REDACTED: key assignment line]".to_string();
+    }
+    // Redact 32+ hex-character key/token values assigned via `=` or `:`
+    let bytes = out.as_bytes();
+    let mut run = 0usize;
+    for &b in bytes {
+        if b.is_ascii_hexdigit() {
+            run += 1;
+            if run >= 32 {
+                if lower.contains("key") || lower.contains("token") || lower.contains("secret") {
+                    return "[REDACTED: sensitive key/token value]".to_string();
+                }
+            }
+        } else {
+            run = 0;
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportedLogResult {
+    pub file_path: String,
+    pub line_count: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn export_pr_log_file(
+    logs_dir: &Path,
+    manifest_id: &str,
+    title: &str,
+    command_preview: &str,
+    hardware_profile: &str,
+    distro_name: &str,
+    is_immutable: bool,
+    via_distrobox: bool,
+    container: Option<&str>,
+    exit_code: Option<i32>,
+    duration_ms: Option<u64>,
+    lines: &[String],
+) -> Result<ExportedLogResult, String> {
+    fs::create_dir_all(logs_dir)
+        .map_err(|e| format!("Failed to create logs directory {}: {e}", logs_dir.display()))?;
+
+    let home_str = dirs::home_dir().map(|p| p.to_string_lossy().to_string());
+    let safe_id: String = manifest_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .collect();
+    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    let filename = format!(
+        "{}-{}.log",
+        if safe_id.is_empty() { "hand-compiled" } else { &safe_id },
+        stamp
+    );
+    let dest = logs_dir.join(filename);
+
+    let mut content = String::new();
+    content.push_str("# Hand Compiled — Verification Log (PR Attachment)\n");
+    content.push_str(&format!("# Target: {manifest_id} ({title})\n"));
+    content.push_str(&format!("# Hardware: {hardware_profile}\n"));
+    content.push_str(&format!("# Linux Distro: {distro_name} (immutable={is_immutable})\n"));
+    content.push_str(&format!(
+        "# Execution: {}\n",
+        if via_distrobox {
+            format!("Distrobox ({})", container.unwrap_or("configured"))
+        } else {
+            "Native Host".to_string()
+        }
+    ));
+    if let Some(code) = exit_code {
+        content.push_str(&format!("# Exit Code: {code}\n"));
+    }
+    if let Some(ms) = duration_ms {
+        content.push_str(&format!("# Duration: {:.2}s\n", ms as f64 / 1000.0));
+    }
+    content.push_str(&format!(
+        "# Command: {}\n",
+        sanitize_log_line_for_pr(command_preview, home_str.as_deref())
+    ));
+    content.push_str(&format!("# Exported (UTC): {}\n", chrono::Utc::now().to_rfc3339()));
+    content.push_str("# ------------------------------------------------------------\n\n");
+
+    for line in lines {
+        content.push_str(&sanitize_log_line_for_pr(line, home_str.as_deref()));
+        content.push('\n');
+    }
+
+    fs::write(&dest, content)
+        .map_err(|e| format!("Failed to write log file {}: {e}", dest.display()))?;
+
+    Ok(ExportedLogResult {
+        file_path: dest.to_string_lossy().to_string(),
+        line_count: lines.len(),
     })
 }
 
@@ -273,5 +383,42 @@ mod tests {
             detected.get("switch_firmware").map(String::as_str),
             Some(fw_dir.to_string_lossy().as_ref())
         );
+    }
+
+    #[test]
+    fn exports_sanitized_pr_log_file_with_system_header() {
+        let tmp = tempdir().unwrap();
+        let logs_dir = tmp.path().join("logs");
+        let lines = vec![
+            "Building /home/deck/HandCompiled/roms/switch/smm2".to_string(),
+            "token=0123456789abcdef0123456789abcdef01234567".to_string(),
+            "Build succeeded.".to_string(),
+        ];
+        assert_eq!(
+            sanitize_log_line_for_pr(&lines[0], Some("/home/deck")),
+            "Building ~/HandCompiled/roms/switch/smm2"
+        );
+        assert!(sanitize_log_line_for_pr(&lines[1], None).contains("REDACTED"));
+
+        let res = export_pr_log_file(
+            &logs_dir,
+            "smm2recomp",
+            "Install Port: SMM2 Recomp",
+            "make -C recomp smm2",
+            "ROG Ally",
+            "Bazzite",
+            true,
+            true,
+            Some("recomp-dev"),
+            Some(0),
+            Some(12400),
+            &lines,
+        )
+        .unwrap();
+        let saved = fs::read_to_string(&res.file_path).unwrap();
+        assert!(saved.contains("# Hardware: ROG Ally"));
+        assert!(saved.contains("# Linux Distro: Bazzite (immutable=true)"));
+        assert!(saved.contains("REDACTED"));
+        assert!(saved.contains("Build succeeded."));
     }
 }

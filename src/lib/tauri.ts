@@ -7,6 +7,7 @@ import type {
   CatalogSyncResult,
   DependencyDefinition,
   DependencyPreflightReport,
+  ExportedLogResult,
   GamePortRecipe,
   JobFinishedEvent,
   JobLogEvent,
@@ -723,6 +724,7 @@ export const api = {
         firmware: `${root}/firmware`,
         saves: `${root}/saves`,
         mods: `${root}/mods`,
+        logs: `${root}/logs`,
         tokens: {
           $ROMS: `${root}/roms`,
           $ROM: `${root}/roms`,
@@ -860,6 +862,25 @@ export const api = {
       return [];
     }
     return invoke<LogDependencyHint[]>("diagnose_build_logs", { lines });
+  },
+
+  async exportJobLog(request: {
+    manifest_id: string;
+    title: string;
+    command_preview: string;
+    via_distrobox: boolean;
+    container?: string | null;
+    exit_code?: number | null;
+    duration_ms?: number | null;
+    lines: string[];
+  }): Promise<ExportedLogResult> {
+    if (!isTauriRuntime()) {
+      return {
+        file_path: `${mockConfig.user_data_root || "~/HandCompiled"}/logs/${request.manifest_id}-preview.log`,
+        line_count: request.lines.length,
+      };
+    }
+    return invoke<ExportedLogResult>("export_job_log", { request });
   },
 
   async installPortRecipe(
