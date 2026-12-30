@@ -90,10 +90,22 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Determine release version tag
+        id: version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          elif [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            echo "tag=v0.1.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=v0.1.0-dev.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build AppImage via Tauri CLI
         env:
           NO_STRIP: "true"
           APPIMAGE_EXTRACT_AND_RUN: "1"
+          HAND_COMPILED_RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: npx tauri build --bundles appimage
 
       - name: Generate SHA256 checksums
@@ -116,11 +128,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          else
-            TAG="v0.1.${GITHUB_RUN_NUMBER}"
-          fi
+          TAG="${{ steps.version.outputs.tag }}"
           SHORT_SHA="${GITHUB_SHA:0:7}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \

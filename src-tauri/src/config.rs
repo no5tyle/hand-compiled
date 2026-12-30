@@ -43,6 +43,8 @@ pub struct LauncherConfig {
     pub catalog_url: String,
     /// Start in fullscreen Big Picture mode
     pub big_picture_fullscreen: bool,
+    /// Automatically check GitHub Releases for a newer AppImage on startup
+    pub check_updates_on_launch: bool,
 }
 
 impl Default for LauncherConfig {
@@ -65,6 +67,7 @@ impl Default for LauncherConfig {
             steamgriddb_api_key: None,
             catalog_url: crate::catalog::DEFAULT_CATALOG_URL.to_string(),
             big_picture_fullscreen: false,
+            check_updates_on_launch: true,
         }
     }
 }
