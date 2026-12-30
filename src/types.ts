@@ -43,6 +43,26 @@ export interface StandaloneConfig {
   build_args: string[];
 }
 
+export type RecompUpdateStrategy =
+  | "github_release"
+  | "github_release_flatpak"
+  | "build_recipe"
+  | "recompiler_command";
+
+export interface RecompUpdateSpec {
+  strategy: RecompUpdateStrategy;
+  repo_url?: string | null;
+  asset_pattern?: string | null;
+  binary_hint?: string | null;
+  flatpak_app_id?: string | null;
+  build_steps?: string[];
+  command?: string | null;
+  args_template?: string[];
+  working_dir?: string | null;
+  replace_in_place?: boolean;
+  preserve_files?: string[];
+}
+
 export interface CliRecompilerConfig {
   command: string;
   args_template: string[];
@@ -52,6 +72,7 @@ export interface CliRecompilerConfig {
   env: Record<string, string>;
   prefer_distrobox: boolean;
   install?: ToolInstallSpec | null;
+  update?: RecompUpdateSpec | null;
 }
 
 export interface DistroPackages {
@@ -171,6 +192,7 @@ export interface RecompManifest {
   requires_mmap_min_addr_zero: boolean;
   tags: string[];
   artwork_source?: ArtworkSource | null;
+  update?: RecompUpdateSpec | null;
   dependencies?: EntryDependencies;
   standalone?: StandaloneConfig | null;
   recompiler?: CliRecompilerConfig | null;
@@ -391,6 +413,7 @@ export interface GamePortRecipe {
   required_files?: PortRequiredFile[];
   asset_prompt?: PortAssetPrompt | null;
   install: PortInstallSpec;
+  update?: RecompUpdateSpec | null;
 }
 
 export interface PerformanceReport {

@@ -962,6 +962,48 @@ export const api = {
     return invoke<ExportedLogResult>("export_job_log", { request });
   },
 
+  async updateInstalledRecomp(manifestId: string): Promise<string> {
+    if (!isTauriRuntime()) {
+      const game = mockLibrary.find((m) => m.id === manifestId);
+      const jobId = `update-${Date.now()}`;
+      mockListeners.started.forEach((cb) =>
+        cb({
+          job_id: jobId,
+          manifest_id: manifestId,
+          title: `Update: ${game?.name ?? manifestId}`,
+          command_preview: `in-place update -> ${game?.standalone?.binary_path ?? "binary"}`,
+          via_distrobox: false,
+          container: null,
+          started_at: new Date().toISOString(),
+        })
+      );
+      setTimeout(() => {
+        mockListeners.log.forEach((cb) =>
+          cb({
+            job_id: jobId,
+            stream: "stdout",
+            line: `Replaced binary in place for ${game?.name ?? manifestId} (web preview).`,
+            timestamp: new Date().toISOString(),
+          })
+        );
+        mockListeners.finished.forEach((cb) =>
+          cb({
+            job_id: jobId,
+            manifest_id: manifestId,
+            exit_code: 0,
+            success: true,
+            cancelled: false,
+            duration_ms: 480,
+            output_binary: game?.standalone?.binary_path ?? null,
+            registered_manifest: game ?? null,
+          })
+        );
+      }, 450);
+      return jobId;
+    }
+    return invoke<string>("update_recomp_entry", { manifestId });
+  },
+
   async installPortRecipe(
     portId: string,
     userAssetPath?: string | null,

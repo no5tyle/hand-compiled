@@ -98,6 +98,43 @@ pub struct CliRecompilerConfig {
     /// Optional installation / update instructions for one-click setup
     #[serde(default)]
     pub install: Option<ToolInstallSpec>,
+    /// Declarative in-place update spec embedded into generated recomplauncher.json manifests
+    #[serde(default)]
+    pub update: Option<UpdateSpec>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateStrategy {
+    GithubRelease,
+    GithubReleaseFlatpak,
+    BuildRecipe,
+    RecompilerCommand,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateSpec {
+    pub strategy: UpdateStrategy,
+    #[serde(default)]
+    pub repo_url: Option<String>,
+    #[serde(default)]
+    pub asset_pattern: Option<String>,
+    #[serde(default)]
+    pub binary_hint: Option<String>,
+    #[serde(default)]
+    pub flatpak_app_id: Option<String>,
+    #[serde(default)]
+    pub build_steps: Vec<String>,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub args_template: Vec<String>,
+    #[serde(default)]
+    pub working_dir: Option<String>,
+    #[serde(default = "default_true")]
+    pub replace_in_place: bool,
+    #[serde(default)]
+    pub preserve_files: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -158,6 +195,8 @@ pub struct RecompManifest {
     pub tags: Vec<String>,
     #[serde(default)]
     pub artwork_source: Option<ArtworkSource>,
+    #[serde(default)]
+    pub update: Option<UpdateSpec>,
     #[serde(default)]
     pub dependencies: EntryDependencies,
     #[serde(default)]
@@ -416,6 +455,10 @@ pub fn write_generated_manifest(
         requires_mmap_min_addr_zero: source_recompiler.requires_mmap_min_addr_zero,
         tags: vec![source_recompiler.platform.clone(), "Recomp".to_string()],
         artwork_source: None,
+        update: source_recompiler
+            .recompiler
+            .as_ref()
+            .and_then(|r| r.update.clone()),
         dependencies: EntryDependencies::default(),
         standalone: Some(StandaloneConfig {
             binary_path: rel_binary,
@@ -757,6 +800,7 @@ mod tests {
             requires_mmap_min_addr_zero: false,
             tags: vec![],
             artwork_source: None,
+            update: None,
             dependencies: EntryDependencies::default(),
             standalone: Some(StandaloneConfig {
                 binary_path: bin.to_string(),

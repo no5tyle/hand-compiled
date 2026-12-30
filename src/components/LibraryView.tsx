@@ -8,6 +8,7 @@ import {
   Play,
   Plus,
   PlusSquare,
+  RefreshCw,
   Trash2,
   X,
 } from "lucide-react";
@@ -22,6 +23,7 @@ interface LibraryViewProps {
   showAdvanced: boolean;
   fetchingArtworkId: string | null;
   onLaunch: (game: RecompManifest) => void;
+  onUpdateRecomp: (game: RecompManifest) => void;
   onInjectSteam: (game: RecompManifest) => void;
   onFetchArtwork: (game: RecompManifest) => void;
   onImportManifest: () => void;
@@ -40,6 +42,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   showAdvanced,
   fetchingArtworkId,
   onLaunch,
+  onUpdateRecomp,
   onInjectSteam,
   onFetchArtwork,
   onImportManifest,
@@ -50,12 +53,51 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onGoToLinuxSettings,
 }) => {
   const [showAddModal, setShowAddModal] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{
+    game: RecompManifest;
+    x: number;
+    y: number;
+  } | null>(null);
   const [name, setName] = useState("");
   const [platform, setPlatform] = useState("N64");
   const [binaryPath, setBinaryPath] = useState("");
   const [launchArgs, setLaunchArgs] = useState("");
   const [requiresMmap, setRequiresMmap] = useState(false);
   const cardRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", close);
+    };
+  }, [contextMenu]);
+
+  const openContextMenu = (
+    e: React.MouseEvent,
+    game: RecompManifest,
+    idx: number
+  ) => {
+    e.preventDefault();
+    onFocusIndex(idx);
+    const menuWidth = 220;
+    const menuHeight = 230;
+    const x = Math.min(e.clientX, window.innerWidth - menuWidth - 12);
+    const y = Math.min(e.clientY, window.innerHeight - menuHeight - 12);
+    setContextMenu({
+      game,
+      x: Math.max(8, x),
+      y: Math.max(8, y),
+    });
+  };
 
   const selectedGame = games[focusedIndex] ?? games[0] ?? null;
 
@@ -273,6 +315,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               type="button"
               onClick={() => onFocusIndex(idx)}
               onDoubleClick={() => onLaunch(game)}
+              onContextMenu={(e) => openContextMenu(e, game, idx)}
               className={`flex flex-col justify-between rounded-xl border p-4 text-left transition ${
                 isFocused
                   ? "bp-focus border-blue-600 bg-white dark:border-blue-500 dark:bg-[#1b1e24]"
@@ -327,6 +370,87 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           );
         })}
       </div>
+
+      {/* Right-Click Context Menu */}
+      {contextMenu && (
+        <div
+          role="menu"
+          onClick={(e) => e.stopPropagation()}
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          className="fixed z-50 w-52 overflow-hidden rounded-xl border border-neutral-200 bg-white p-1.5 shadow-xl dark:border-neutral-700 dark:bg-[#1a1d23]"
+        >
+          <div className="truncate px-2.5 py-1.5 text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+            {contextMenu.game.name}
+          </div>
+          <div className="my-1 border-t border-neutral-100 dark:border-neutral-800" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const g = contextMenu.game;
+              setContextMenu(null);
+              onLaunch(g);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-neutral-800 transition hover:bg-neutral-100 dark:text-neutral-100 dark:hover:bg-neutral-800"
+          >
+            <Play className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+            Launch
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const g = contextMenu.game;
+              setContextMenu(null);
+              onUpdateRecomp(g);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-neutral-800 transition hover:bg-neutral-100 dark:text-neutral-100 dark:hover:bg-neutral-800"
+          >
+            <RefreshCw className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+            Update (In Place)
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const g = contextMenu.game;
+              setContextMenu(null);
+              onInjectSteam(g);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-neutral-800 transition hover:bg-neutral-100 dark:text-neutral-100 dark:hover:bg-neutral-800"
+          >
+            <PlusSquare className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" />
+            Add to Steam
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const g = contextMenu.game;
+              setContextMenu(null);
+              onFetchArtwork(g);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-neutral-800 transition hover:bg-neutral-100 dark:text-neutral-100 dark:hover:bg-neutral-800"
+          >
+            <ImageDown className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" />
+            Fetch Artwork
+          </button>
+          <div className="my-1 border-t border-neutral-100 dark:border-neutral-800" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const g = contextMenu.game;
+              setContextMenu(null);
+              onRemoveManifest(g.id);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Remove from Library
+          </button>
+        </div>
+      )}
 
       {/* Add Standalone Modal */}
       {showAddModal && (

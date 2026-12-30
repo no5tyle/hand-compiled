@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use crate::config::default_data_dir;
 use crate::deps::{DependencyDefinition, EntryDependencies};
 use crate::manifest::{
-    load_library, save_library, upsert_manifest_in_vec, RecompManifest, RecompMode,
+    load_library, save_library, upsert_manifest_in_vec, RecompManifest, RecompMode, UpdateSpec,
 };
 
 pub const DEFAULT_CATALOG_URL: &str =
@@ -157,6 +157,8 @@ pub struct GamePortRecipe {
     #[serde(default)]
     pub asset_prompt: Option<PortAssetPrompt>,
     pub install: PortInstallSpec,
+    #[serde(default)]
+    pub update: Option<UpdateSpec>,
 }
 
 fn default_one() -> u32 {
@@ -482,6 +484,7 @@ mod tests {
             requires_mmap_min_addr_zero: false,
             tags: vec![],
             artwork_source: None,
+            update: None,
             dependencies: EntryDependencies::default(),
             standalone: Some(StandaloneConfig {
                 binary_path: "/games/mygame".to_string(),
