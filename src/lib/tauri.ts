@@ -85,6 +85,17 @@ let mockLibrary: RecompManifest[] = [
     mode: "cli_recompiler",
     requires_mmap_min_addr_zero: true,
     tags: ["Switch", "AArch64"],
+    artwork_source: {
+      provider: "gametdb",
+      label: "GameTDB (Nintendo Switch)",
+      index_url: "https://www.gametdb.com/switchtdb.txt",
+      image_template: "https://art.gametdb.com/switch/cover/{region}/{id}.jpg",
+    },
+    dependencies: {
+      build: ["git", "python3", "python3-pip", "cmake", "ninja", "clang", "lld"],
+      runtime: ["python3"],
+      tools: ["hactool"],
+    },
     recompiler: {
       command: "python3",
       args_template: [
@@ -94,14 +105,15 @@ let mockLibrary: RecompManifest[] = [
         "{output_dir}",
         "{extra_args}",
       ],
-      working_dir: "~/recomp-tools/Switch2RECOMP",
+      working_dir: "~/.local/share/hand-compiled/tools/switch2recomp",
       inputs: [
         {
           key: "exefs_romfs_dir",
           label: "ExeFS / RomFS Directory",
           kind: "directory",
-          placeholder: "/home/deck/Games/Switch/MyTitle",
-          default_value: "/home/deck/Games/Switch/SampleTitle",
+          default_dir: "$ROMS/switch",
+          placeholder: "/home/deck/HandCompiled/roms/switch/MyTitle",
+          default_value: "",
           required: true,
           help_text: "Folder containing dumped exefs/ and romfs/ subdirectories.",
         },
@@ -524,6 +536,8 @@ let mockLibrary: RecompManifest[] = [
     description:
       "Standalone pre-built N64 static recompilation with native widescreen, high framerate, RT64 Vulkan renderer, and full controller support.",
     author: "Zelda64Recomp",
+    cover_art:
+      "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_64/master/Named_Boxarts/Legend%20of%20Zelda%2C%20The%20-%20Majora%27s%20Mask%20%28USA%29.png",
     mode: "standalone",
     requires_mmap_min_addr_zero: false,
     tags: ["N64", "Standalone"],
@@ -545,6 +559,8 @@ let mockLibrary: RecompManifest[] = [
     description:
       "Pre-built Xbox 360 static recompilation. Requires vm.mmap_min_addr=0 on Linux to map low console virtual addresses.",
     author: "hedge-dev",
+    cover_art:
+      "https://raw.githubusercontent.com/xenia-manager/x360db/main/titles/53450812/artwork/boxart.jpg",
     mode: "standalone",
     requires_mmap_min_addr_zero: true,
     tags: ["Xbox 360", "Standalone"],
@@ -566,6 +582,8 @@ let mockLibrary: RecompManifest[] = [
     description:
       "Native Linux desktop and handheld port loaded from a recomplauncher.json manifest with 60 FPS and analog controller support.",
     author: "HarbourMasters",
+    cover_art:
+      "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_64/master/Named_Boxarts/Star%20Fox%2064%20%28USA%29.png",
     mode: "standalone",
     requires_mmap_min_addr_zero: false,
     tags: ["N64", "Standalone"],
@@ -598,34 +616,6 @@ const mockInstalledTools = new Set<string>(["switch2recomp"]);
 const mockPorts: GamePortRecipe[] = [
   {
     schema_version: 1,
-    id: "zelda64-recompiled",
-    name: "Zelda 64: Recompiled",
-    game_title: "The Legend of Zelda: Majora's Mask",
-    platform: "N64",
-    author: "Zelda64Recomp",
-    description:
-      "Static recompilation of Majora's Mask using N64Recomp and RT64 with native widescreen, high framerate, dual-analog camera, and mod support.",
-    repo_url: "https://github.com/Zelda64Recomp/Zelda64Recomp",
-    requires_mmap_min_addr_zero: false,
-    tags: ["N64", "Recomp", "Vulkan"],
-    asset_prompt: {
-      label: "Majora's Mask US 1.0 ROM (.z64) — Optional",
-      kind: "file",
-      extensions: ["z64", "n64", "v64"],
-      required: false,
-      help_text:
-        "Select your legally dumped US 1.0 ROM now or via Zelda 64: Recompiled's first-run prompt.",
-    },
-    install: {
-      strategy: "github_release",
-      asset_pattern: "Linux-X64\\.zip$",
-      binary_hint: "Zelda64Recompiled",
-      build_steps: [],
-      launch_args: [],
-    },
-  },
-  {
-    schema_version: 1,
     id: "banjo-recompiled",
     name: "Banjo: Recompiled",
     game_title: "Banjo-Kazooie",
@@ -634,19 +624,70 @@ const mockPorts: GamePortRecipe[] = [
     description:
       "Static recompilation of Banjo-Kazooie with RT64 Vulkan rendering, native widescreen, high framerate, and Steam Deck controller support.",
     repo_url: "https://github.com/BanjoRecomp/BanjoRecomp",
+    cover_art:
+      "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_64/master/Named_Boxarts/Banjo-Kazooie%20%28USA%29.png",
     requires_mmap_min_addr_zero: false,
     tags: ["N64", "Recomp", "Vulkan"],
-    asset_prompt: {
-      label: "Banjo-Kazooie US 1.0 ROM (.z64) — Optional",
-      kind: "file",
-      extensions: ["z64", "n64", "v64"],
-      required: false,
-      help_text: "Supply your legally dumped ROM now or on first launch.",
+    dependencies: {
+      build: [],
+      runtime: ["vulkan", "sdl2"],
+      tools: [],
     },
+    required_files: [
+      {
+        id: "game_rom",
+        label: "Banjo-Kazooie US 1.0 ROM (.z64) — Optional (or select in-app)",
+        kind: "file",
+        default_dir: "$ROMS/n64",
+        extensions: ["z64", "n64", "v64"],
+        required: false,
+        help_text:
+          "Supply your legally dumped Banjo-Kazooie ROM here or inside the port's first-run prompt.",
+      },
+    ],
     install: {
       strategy: "github_release",
       asset_pattern: "Linux-X64\\.tar\\.gz$",
       binary_hint: "BanjoRecompiled",
+      build_steps: [],
+      launch_args: [],
+    },
+  },
+  {
+    schema_version: 1,
+    id: "zelda64-recompiled",
+    name: "Zelda 64: Recompiled",
+    game_title: "The Legend of Zelda: Majora's Mask",
+    platform: "N64",
+    author: "Zelda64Recomp",
+    description:
+      "Static recompilation of Majora's Mask using N64Recomp and RT64 with native widescreen, high framerate, dual-analog camera, and mod support.",
+    repo_url: "https://github.com/Zelda64Recomp/Zelda64Recomp",
+    cover_art:
+      "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_64/master/Named_Boxarts/Legend%20of%20Zelda%2C%20The%20-%20Majora%27s%20Mask%20%28USA%29.png",
+    requires_mmap_min_addr_zero: false,
+    tags: ["N64", "Recomp", "Vulkan"],
+    dependencies: {
+      build: [],
+      runtime: ["vulkan", "sdl2"],
+      tools: [],
+    },
+    required_files: [
+      {
+        id: "game_rom",
+        label: "Majora's Mask US 1.0 ROM (.z64) — Optional",
+        kind: "file",
+        default_dir: "$ROMS/n64",
+        extensions: ["z64", "n64", "v64"],
+        required: false,
+        help_text:
+          "Select your legally dumped US 1.0 ROM now or via Zelda 64: Recompiled's first-run prompt.",
+      },
+    ],
+    install: {
+      strategy: "github_release",
+      asset_pattern: "Linux-X64\\.zip$",
+      binary_hint: "Zelda64Recompiled",
       build_steps: [],
       launch_args: [],
     },
@@ -661,15 +702,26 @@ const mockPorts: GamePortRecipe[] = [
     description:
       "Xbox 360 static recompilation of Sonic Unleashed built with XenonRecomp & XenosRecomp. Distributed officially on Linux as a Flatpak bundle.",
     repo_url: "https://github.com/hedge-dev/UnleashedRecomp",
+    cover_art:
+      "https://raw.githubusercontent.com/xenia-manager/x360db/main/titles/53450812/artwork/boxart.jpg",
     requires_mmap_min_addr_zero: true,
     tags: ["Xbox 360", "Recomp", "Flatpak"],
-    asset_prompt: {
-      label: "Xbox 360 Game Dump Directory — Optional",
-      kind: "directory",
-      extensions: [],
-      required: false,
-      help_text: "Unleashed Recompiled includes an interactive first-run setup wizard.",
+    dependencies: {
+      build: [],
+      runtime: ["flatpak", "vulkan"],
+      tools: [],
     },
+    required_files: [
+      {
+        id: "game_dump",
+        label: "Xbox 360 Game Dump Directory — Optional",
+        kind: "directory",
+        default_dir: "$ROMS/xbox360",
+        extensions: [],
+        required: false,
+        help_text: "Unleashed Recompiled includes an interactive first-run setup wizard.",
+      },
+    ],
     install: {
       strategy: "github_release_flatpak",
       asset_pattern: "Flatpak\\.zip$",
@@ -688,14 +740,25 @@ const mockPorts: GamePortRecipe[] = [
     description:
       "Native Linux AppImage port of Ocarina of Time with widescreen, 60+ FPS, gyro/dual-analog camera, and HD textures.",
     repo_url: "https://github.com/HarbourMasters/Shipwright",
+    cover_art:
+      "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_64/master/Named_Boxarts/Legend%20of%20Zelda%2C%20The%20-%20Ocarina%20of%20Time%20%28USA%29.png",
     requires_mmap_min_addr_zero: false,
     tags: ["N64", "Port", "AppImage"],
-    asset_prompt: {
-      label: "Ocarina of Time ROM (.z64) — Optional",
-      kind: "file",
-      extensions: ["z64", "n64", "v64"],
-      required: false,
+    dependencies: {
+      build: [],
+      runtime: ["sdl2", "opengl", "fuse2"],
+      tools: [],
     },
+    required_files: [
+      {
+        id: "game_rom",
+        label: "Ocarina of Time ROM (.z64) — Optional",
+        kind: "file",
+        default_dir: "$ROMS/n64",
+        extensions: ["z64", "n64", "v64"],
+        required: false,
+      },
+    ],
     install: {
       strategy: "github_release",
       asset_pattern: "\\.appimage$",
