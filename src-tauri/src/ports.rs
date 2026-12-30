@@ -510,6 +510,11 @@ fn transfer_asset_file(src: &Path, dest: &Path, move_file: bool) -> Result<(), s
     Ok(())
 }
 
+fn should_skip_port_asset_copy(platform: &str, path: &Path) -> bool {
+    platform.eq_ignore_ascii_case("Switch")
+        && crate::nsp::is_nsp_path(&path.to_string_lossy())
+}
+
 fn colocate_assets_beside_exe(
     install_dir: &Path,
     exe_dir: &Path,
@@ -666,6 +671,18 @@ async fn run_port_install_pipeline(
                 let expanded = shellexpand::tilde(raw_path).into_owned();
                 let src = Path::new(&expanded);
                 if src.is_file() {
+                    if should_skip_port_asset_copy(&recipe.platform, src) {
+                        emit_log(
+                            app,
+                            job_id,
+                            "stdout",
+                            format!(
+                                "Skipping raw .nsp copy for {} (will extract directly from source to save disk space).",
+                                rf.label
+                            ),
+                        );
+                        continue;
+                    }
                     let dest_name = rf
                         .target_filename
                         .clone()
@@ -701,31 +718,40 @@ async fn run_port_install_pipeline(
                 let expanded = shellexpand::tilde(asset_raw).into_owned();
                 let src = Path::new(&expanded);
                 if src.is_file() {
-                    let dest_name = recipe
-                        .asset_prompt
-                        .as_ref()
-                        .and_then(|p| p.target_filename.clone())
-                        .or_else(|| {
-                            src.file_name()
-                                .and_then(|n| n.to_str())
-                                .map(|s| s.to_string())
-                        })
-                        .unwrap_or_else(|| "game_rom".to_string());
-                    let dest = install_dir.join(&dest_name);
-                    if let Some(parent) = dest.parent() {
-                        fs::create_dir_all(parent).map_err(|e| {
-                            format!("Failed to create asset dir {}: {e}", parent.display())
-                        })?;
+                    if should_skip_port_asset_copy(&recipe.platform, src) {
+                        emit_log(
+                            app,
+                            job_id,
+                            "stdout",
+                            "Skipping raw .nsp copy (will extract directly from source to save disk space).",
+                        );
+                    } else {
+                        let dest_name = recipe
+                            .asset_prompt
+                            .as_ref()
+                            .and_then(|p| p.target_filename.clone())
+                            .or_else(|| {
+                                src.file_name()
+                                    .and_then(|n| n.to_str())
+                                    .map(|s| s.to_string())
+                            })
+                            .unwrap_or_else(|| "game_rom".to_string());
+                        let dest = install_dir.join(&dest_name);
+                        if let Some(parent) = dest.parent() {
+                            fs::create_dir_all(parent).map_err(|e| {
+                                format!("Failed to create asset dir {}: {e}", parent.display())
+                            })?;
+                        }
+                        emit_log(
+                            app,
+                            job_id,
+                            "stdout",
+                            format!("{verb} user asset '{}' -> {}", src.display(), dest.display()),
+                        );
+                        transfer_asset_file(src, &dest, move_files)
+                            .map_err(|e| format!("Failed to transfer user asset: {e}"))?;
+                        copied_rel_paths.push(PathBuf::from(&dest_name));
                     }
-                    emit_log(
-                        app,
-                        job_id,
-                        "stdout",
-                        format!("{verb} user asset '{}' -> {}", src.display(), dest.display()),
-                    );
-                    transfer_asset_file(src, &dest, move_files)
-                        .map_err(|e| format!("Failed to transfer user asset: {e}"))?;
-                    copied_rel_paths.push(PathBuf::from(&dest_name));
                 }
             }
         }
@@ -1405,5 +1431,25 @@ mod tests {
         transfer_asset_file(&src, &dest2, true).unwrap();
         assert!(!src.exists());
         assert!(dest2.exists());
+    }
+
+    #[test]
+    fn skips_copying_raw_switch_nsp_files_into_install_dir() {
+        assert!(should_skip_port_asset_copy(
+            "Switch",
+            Path::new("/roms/switch/BotW [v0].nsp")
+        ));
+        assert!(should_skip_port_asset_copy(
+            "switch",
+            Path::new("/roms/switch/GAME.NSP")
+        ));
+        assert!(!should_skip_port_asset_copy(
+            "Switch",
+            Path::new("/roms/switch/botw.nup")
+        ));
+        assert!(!should_skip_port_asset_copy(
+            "Xbox",
+            Path::new("/roms/xbox/halo.iso")
+        ));
     }
 }
