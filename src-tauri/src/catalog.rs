@@ -126,6 +126,10 @@ pub struct PortInstallSpec {
     pub build_steps: Vec<String>,
     #[serde(default)]
     pub launch_args: Vec<String>,
+    #[serde(default)]
+    pub prepare_args: Vec<String>,
+    #[serde(default)]
+    pub self_unpacks: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

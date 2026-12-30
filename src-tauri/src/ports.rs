@@ -616,9 +616,66 @@ fn transfer_asset_file(src: &Path, dest: &Path, move_file: bool) -> Result<(), s
     Ok(())
 }
 
-fn should_skip_port_asset_copy(platform: &str, path: &Path) -> bool {
+fn should_skip_port_asset_copy(platform: &str, path: &Path, self_unpacks: bool) -> bool {
+    if self_unpacks {
+        return true;
+    }
     platform.eq_ignore_ascii_case("Switch")
         && crate::nsp::is_nsp_path(&path.to_string_lossy())
+}
+
+/// Resolves optional headless prepare CLI arguments for ports that expose
+/// `recomplauncher.json`-style flags (e.g. Savage Wind `--prepare --game {game}` or
+/// TotK Recomp `--launcher-prepare --base={file:base_game} ...`).
+/// Returns `None` if a required placeholder (`{game}` or `{file:<id>}`) has no value,
+/// allowing the port to fall back cleanly to its interactive first-run wizard.
+fn resolve_prepare_args(
+    template: &[String],
+    game_dir: Option<&str>,
+    user_files: &HashMap<String, String>,
+) -> Option<Vec<String>> {
+    if template.is_empty() {
+        return None;
+    }
+    let mut resolved = Vec::with_capacity(template.len());
+    for raw in template {
+        if raw.starts_with("{opt:") && raw.ends_with('}') {
+            let inner = &raw[5..raw.len() - 1];
+            let mut parts = inner.splitn(2, ':');
+            let key = parts.next().unwrap_or("");
+            let prefix = parts.next().unwrap_or("");
+            if let Some(val) = user_files
+                .get(key)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
+                let expanded = shellexpand::tilde(val).into_owned();
+                resolved.push(format!("{prefix}{expanded}"));
+            }
+            continue;
+        }
+
+        let mut arg = raw.clone();
+        if arg.contains("{game}") {
+            let dir = game_dir.map(str::trim).filter(|s| !s.is_empty())?;
+            arg = arg.replace("{game}", dir);
+        }
+
+        while let Some(start) = arg.find("{file:") {
+            let after = &arg[start + 6..];
+            let end_rel = after.find('}')?;
+            let key = &after[..end_rel];
+            let val = user_files
+                .get(key)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())?;
+            let expanded = shellexpand::tilde(val).into_owned();
+            arg.replace_range(start..start + 6 + end_rel + 1, &expanded);
+        }
+
+        resolved.push(arg);
+    }
+    Some(resolved)
 }
 
 fn colocate_assets_beside_exe(
@@ -777,13 +834,14 @@ async fn run_port_install_pipeline(
                 let expanded = shellexpand::tilde(raw_path).into_owned();
                 let src = Path::new(&expanded);
                 if src.is_file() {
-                    if should_skip_port_asset_copy(&recipe.platform, src) {
+                    if should_skip_port_asset_copy(&recipe.platform, src, recipe.install.self_unpacks)
+                    {
                         emit_log(
                             app,
                             job_id,
                             "stdout",
                             format!(
-                                "Skipping raw .nsp copy for {} (will extract directly from source to save disk space).",
+                                "Skipping raw file copy for {} (handled directly from source to save disk space).",
                                 rf.label
                             ),
                         );
@@ -824,12 +882,13 @@ async fn run_port_install_pipeline(
                 let expanded = shellexpand::tilde(asset_raw).into_owned();
                 let src = Path::new(&expanded);
                 if src.is_file() {
-                    if should_skip_port_asset_copy(&recipe.platform, src) {
+                    if should_skip_port_asset_copy(&recipe.platform, src, recipe.install.self_unpacks)
+                    {
                         emit_log(
                             app,
                             job_id,
                             "stdout",
-                            "Skipping raw .nsp copy (will extract directly from source to save disk space).",
+                            "Skipping raw file copy (handled directly from source to save disk space).",
                         );
                     } else {
                         let dest_name = recipe
@@ -1047,21 +1106,25 @@ async fn run_port_install_pipeline(
 
                 // If a Switch github_release port (e.g. Savage Wind) was given a .nsp instead of
                 // an extracted exefs/ + romfs/ folder, extract it via hactool automatically.
-                let nsp_dump_key = if recipe.platform.eq_ignore_ascii_case("Switch") {
-                    recipe
-                        .required_files
-                        .iter()
-                        .find(|rf| {
-                            rf.kind == "directory"
-                                && rf.default_dir == "$ROMS/switch"
-                                && user_files
-                                    .get(&rf.id)
-                                    .is_some_and(|p| crate::nsp::is_nsp_path(p))
-                        })
-                        .map(|rf| rf.id.clone())
-                } else {
-                    None
-                };
+                let nsp_dump_key =
+                    if !recipe.install.self_unpacks && recipe.platform.eq_ignore_ascii_case("Switch")
+                    {
+                        recipe
+                            .required_files
+                            .iter()
+                            .find(|rf| {
+                                rf.kind == "directory"
+                                    && rf.default_dir == "$ROMS/switch"
+                                    && user_files
+                                        .get(&rf.id)
+                                        .is_some_and(|p| crate::nsp::is_nsp_path(p))
+                            })
+                            .map(|rf| rf.id.clone())
+                    } else {
+                        None
+                    };
+
+                let mut prepared_game_dir: Option<String> = None;
 
                 if let Some(ref dump_id) = nsp_dump_key {
                     let base_nsp = user_files.get(dump_id).cloned().unwrap_or_default();
@@ -1169,14 +1232,134 @@ async fn run_port_install_pipeline(
                             status.code()
                         ));
                     }
+                    prepared_game_dir = Some(extracted_dir.to_string_lossy().to_string());
                 }
+
+                // If user supplied an already-extracted Switch folder (containing exefs/main), use it for prepare_args
+                if prepared_game_dir.is_none() && !recipe.install.self_unpacks {
+                    for rf in &recipe.required_files {
+                        if rf.kind == "directory" {
+                            if let Some(raw_dir) = user_files
+                                .get(&rf.id)
+                                .map(|s| s.trim())
+                                .filter(|s| !s.is_empty())
+                            {
+                                let expanded = shellexpand::tilde(raw_dir).into_owned();
+                                let p = Path::new(&expanded);
+                                if p.is_dir() {
+                                    prepared_game_dir = Some(expanded);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Run optional headless prepare step (e.g. Savage Wind `--prepare --game ...`
+                // or TotK Recomp `--launcher-prepare --base=... --update=... --keys=...`)
+                // so the port skips its first-run setup screen and launches straight into the game.
+                let mut prepare_succeeded = false;
+                if let Some(prep_args) = resolve_prepare_args(
+                    &recipe.install.prepare_args,
+                    prepared_game_dir.as_deref(),
+                    user_files,
+                ) {
+                    emit_log(
+                        app,
+                        job_id,
+                        "system",
+                        format!(
+                            "Running {} headless setup so it opens straight into the game (this may take a while on first run)...",
+                            recipe.name
+                        ),
+                    );
+                    let mut prep_cmd = Command::new(&bin);
+                    crate::distro::sanitize_tokio_command(&mut prep_cmd);
+                    let mut child = prep_cmd
+                        .current_dir(&install_dir)
+                        .args(&prep_args)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped())
+                        .spawn()
+                        .map_err(|e| format!("Failed to start {} prepare step: {e}", recipe.name))?;
+
+                    let stdout_handle = child.stdout.take().map(|out| {
+                        let app_clone = app.clone();
+                        let jid = job_id.to_string();
+                        tokio::spawn(async move {
+                            use tokio::io::{AsyncBufReadExt, BufReader};
+                            let mut lines = BufReader::new(out).lines();
+                            while let Ok(Some(line)) = lines.next_line().await {
+                                emit_log(&app_clone, &jid, "stdout", line);
+                            }
+                        })
+                    });
+                    let stderr_handle = child.stderr.take().map(|err| {
+                        let app_clone = app.clone();
+                        let jid = job_id.to_string();
+                        tokio::spawn(async move {
+                            use tokio::io::{AsyncBufReadExt, BufReader};
+                            let mut lines = BufReader::new(err).lines();
+                            while let Ok(Some(line)) = lines.next_line().await {
+                                emit_log(&app_clone, &jid, "stderr", line);
+                            }
+                        })
+                    });
+                    let status = child
+                        .wait()
+                        .await
+                        .map_err(|e| format!("Failed waiting for {} prepare step: {e}", recipe.name))?;
+                    if let Some(h) = stdout_handle {
+                        let _ = h.await;
+                    }
+                    if let Some(h) = stderr_handle {
+                        let _ = h.await;
+                    }
+                    if !status.success() {
+                        return Err(format!(
+                            "{} prepare step failed with exit code {:?}",
+                            recipe.name,
+                            status.code()
+                        ));
+                    }
+                    prepare_succeeded = true;
+                    emit_log(
+                        app,
+                        job_id,
+                        "system",
+                        format!(
+                            "{} is set up and ready — launching will skip the setup screen.",
+                            recipe.name
+                        ),
+                    );
+                } else if !recipe.install.prepare_args.is_empty() {
+                    emit_log(
+                        app,
+                        job_id,
+                        "stdout",
+                        format!(
+                            "Skipping automatic setup for {} (optional game files were not all supplied) — launch it to finish setup in-app.",
+                            recipe.name
+                        ),
+                    );
+                }
+
+                // Only pass direct-play launch_args (e.g. --game / --play) when prepare succeeded
+                // or the port has no prepare_args requirement; otherwise let the AppImage open its setup UI.
+                let final_launch_args = if recipe.install.prepare_args.is_empty() || prepare_succeeded
+                {
+                    recipe.install.launch_args.clone()
+                } else {
+                    Vec::new()
+                };
 
                 let manifest = write_port_manifest(
                     recipe,
                     &install_dir,
                     &release.tag_name,
                     bin_str.clone(),
-                    recipe.install.launch_args.clone(),
+                    final_launch_args,
                 )?;
                 Ok((manifest, bin_str))
             }
@@ -1543,20 +1726,84 @@ mod tests {
     fn skips_copying_raw_switch_nsp_files_into_install_dir() {
         assert!(should_skip_port_asset_copy(
             "Switch",
-            Path::new("/roms/switch/BotW [v0].nsp")
+            Path::new("/roms/switch/BotW [v0].nsp"),
+            false
         ));
         assert!(should_skip_port_asset_copy(
             "switch",
-            Path::new("/roms/switch/GAME.NSP")
+            Path::new("/roms/switch/GAME.NSP"),
+            false
+        ));
+        assert!(should_skip_port_asset_copy(
+            "Switch",
+            Path::new("/roms/switch/totk.xci"),
+            true
         ));
         assert!(!should_skip_port_asset_copy(
             "Switch",
-            Path::new("/roms/switch/botw.nup")
+            Path::new("/roms/switch/botw.nup"),
+            false
         ));
         assert!(!should_skip_port_asset_copy(
             "Xbox",
-            Path::new("/roms/xbox/halo.iso")
+            Path::new("/roms/xbox/halo.iso"),
+            false
         ));
+    }
+
+    #[test]
+    fn resolves_headless_prepare_args_for_savage_wind_and_totk() {
+        let mut files = HashMap::new();
+        // Savage Wind: {game}
+        let sw_tpl = vec![
+            "--prepare".to_string(),
+            "--game".to_string(),
+            "{game}".to_string(),
+        ];
+        assert_eq!(resolve_prepare_args(&sw_tpl, None, &files), None);
+        assert_eq!(
+            resolve_prepare_args(&sw_tpl, Some("/data/extracted/savagewind"), &files),
+            Some(vec![
+                "--prepare".to_string(),
+                "--game".to_string(),
+                "/data/extracted/savagewind".to_string()
+            ])
+        );
+
+        // TotK Recomp: {file:...} + optional {opt:firmware_dir:--firmware=}
+        let totk_tpl = vec![
+            "--launcher-prepare".to_string(),
+            "--base={file:base_game}".to_string(),
+            "--update={file:update_file}".to_string(),
+            "--keys={file:prod_keys}".to_string(),
+            "{opt:firmware_dir:--firmware=}".to_string(),
+        ];
+        assert_eq!(resolve_prepare_args(&totk_tpl, None, &files), None);
+
+        files.insert("base_game".to_string(), "/roms/totk.nsp".to_string());
+        files.insert("update_file".to_string(), "/roms/totk-143.nsp".to_string());
+        files.insert("prod_keys".to_string(), "/keys/prod.keys".to_string());
+        assert_eq!(
+            resolve_prepare_args(&totk_tpl, None, &files),
+            Some(vec![
+                "--launcher-prepare".to_string(),
+                "--base=/roms/totk.nsp".to_string(),
+                "--update=/roms/totk-143.nsp".to_string(),
+                "--keys=/keys/prod.keys".to_string(),
+            ])
+        );
+
+        files.insert("firmware_dir".to_string(), "/fw/registered".to_string());
+        assert_eq!(
+            resolve_prepare_args(&totk_tpl, None, &files),
+            Some(vec![
+                "--launcher-prepare".to_string(),
+                "--base=/roms/totk.nsp".to_string(),
+                "--update=/roms/totk-143.nsp".to_string(),
+                "--keys=/keys/prod.keys".to_string(),
+                "--firmware=/fw/registered".to_string(),
+            ])
+        );
     }
 
     #[test]
