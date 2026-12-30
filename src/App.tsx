@@ -607,25 +607,43 @@ export default function App() {
       tags?: string[];
     }) => {
       try {
-        const res = await api.injectSteamShortcut({
-          app_name: params.appName,
-          exe_path: params.exePath,
-          start_dir: params.startDir ?? null,
-          icon_path: params.iconPath ?? null,
-          cover_art_path: params.coverArtPath ?? null,
-          wide_art_path: params.wideArtPath ?? null,
-          hero_art_path: params.heroArtPath ?? null,
-          logo_art_path: params.logoArtPath ?? null,
-          launch_options: params.launchOptions ?? null,
-          tags: params.tags ?? ["Recomp"],
-          steam_user_id: config?.preferred_steam_user_id ?? null,
-        });
+        const targetIds =
+          config?.preferred_steam_user_ids &&
+          config.preferred_steam_user_ids.length > 0
+            ? config.preferred_steam_user_ids
+            : [config?.preferred_steam_user_id ?? null];
+
+        let updatedCount = 0;
+        let addedCount = 0;
+        let artCount = 0;
+        for (const uid of targetIds) {
+          const res = await api.injectSteamShortcut({
+            app_name: params.appName,
+            exe_path: params.exePath,
+            start_dir: params.startDir ?? null,
+            icon_path: params.iconPath ?? null,
+            cover_art_path: params.coverArtPath ?? null,
+            wide_art_path: params.wideArtPath ?? null,
+            hero_art_path: params.heroArtPath ?? null,
+            logo_art_path: params.logoArtPath ?? null,
+            launch_options: params.launchOptions ?? null,
+            tags: params.tags ?? ["Recomp"],
+            steam_user_id: uid,
+          });
+          if (res.updated_existing) updatedCount += 1;
+          else addedCount += 1;
+          artCount = Math.max(artCount, res.grid_artwork_written.length);
+        }
         const artSuffix =
-          res.grid_artwork_written.length > 0
-            ? ` + ${res.grid_artwork_written.length} Grid image(s)`
-            : "";
+          artCount > 0 ? ` + ${artCount} Grid image(s)` : "";
+        const verb =
+          targetIds.length > 1
+            ? `Synced (${addedCount} added, ${updatedCount} updated across ${targetIds.length} accounts)`
+            : updatedCount > 0
+            ? "Updated"
+            : "Added";
         notify(
-          `${res.updated_existing ? "Updated" : "Added"} '${params.appName}' in Steam shortcuts.vdf${artSuffix}.`,
+          `${verb} '${params.appName}' in Steam shortcuts.vdf${artSuffix}.`,
           "success"
         );
       } catch (err) {

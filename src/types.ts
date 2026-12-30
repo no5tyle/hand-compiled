@@ -204,6 +204,7 @@ export interface LauncherConfig {
   user_data_root: string;
   steam_userdata_dir?: string | null;
   preferred_steam_user_id?: string | null;
+  preferred_steam_user_ids?: string[];
   steamgriddb_api_key?: string | null;
   catalog_url: string;
   big_picture_fullscreen: boolean;
@@ -296,6 +297,8 @@ export interface MmapApplyResult {
 
 export interface SteamUserProfile {
   user_id: string;
+  persona_name?: string | null;
+  account_name?: string | null;
   shortcuts_vdf_path: string;
   shortcuts_exists: boolean;
   steam_root: string;

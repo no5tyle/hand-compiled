@@ -656,38 +656,94 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             <div className="space-y-2.5 border-t border-neutral-200 pt-5 dark:border-neutral-800">
-              <div className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
-                Detected Steam accounts
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                  Detected Steam accounts (select one or more)
+                </div>
+                {steamProfiles.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allIds = steamProfiles.map((p) => p.user_id);
+                      onUpdateConfig({
+                        ...config,
+                        preferred_steam_user_id: allIds[0] ?? null,
+                        preferred_steam_user_ids: allIds,
+                      });
+                    }}
+                    className="text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+                  >
+                    Select all
+                  </button>
+                )}
               </div>
               {steamProfiles.length > 0 ? (
                 <div className="space-y-2">
                   {steamProfiles.map((profile) => {
-                    const selected =
-                      config.preferred_steam_user_id === profile.user_id ||
-                      (!config.preferred_steam_user_id &&
-                        steamProfiles[0]?.user_id === profile.user_id);
+                    const activeIds =
+                      config.preferred_steam_user_ids &&
+                      config.preferred_steam_user_ids.length > 0
+                        ? config.preferred_steam_user_ids
+                        : config.preferred_steam_user_id
+                        ? [config.preferred_steam_user_id]
+                        : steamProfiles[0]
+                        ? [steamProfiles[0].user_id]
+                        : [];
+                    const selected = activeIds.includes(profile.user_id);
+                    const displayName =
+                      profile.persona_name?.trim() ||
+                      profile.account_name?.trim() ||
+                      `Account ${profile.user_id}`;
+                    const showLoginName =
+                      Boolean(profile.account_name?.trim()) &&
+                      profile.account_name?.trim() !== displayName;
                     return (
                       <button
                         key={profile.user_id}
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          const nextIds = selected
+                            ? activeIds.filter((id) => id !== profile.user_id)
+                            : [...activeIds, profile.user_id];
+                          const finalIds =
+                            nextIds.length > 0 ? nextIds : [profile.user_id];
                           onUpdateConfig({
                             ...config,
-                            preferred_steam_user_id: profile.user_id,
-                          })
-                        }
-                        className={`flex w-full items-center justify-between rounded-lg border px-4 py-3 text-left transition ${
+                            preferred_steam_user_id: finalIds[0] ?? null,
+                            preferred_steam_user_ids: finalIds,
+                          });
+                        }}
+                        className={`flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left transition ${
                           selected
                             ? "border-blue-600 bg-blue-50/60 dark:border-blue-500 dark:bg-blue-950/20"
                             : "border-neutral-200 bg-white hover:border-neutral-300 dark:border-neutral-800 dark:bg-neutral-900/50 dark:hover:border-neutral-700"
                         }`}
                       >
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                            Account {profile.user_id}
-                          </div>
-                          <div className="mt-0.5 truncate font-mono text-xs text-neutral-500 dark:text-neutral-400">
-                            {profile.shortcuts_vdf_path}
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span
+                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] font-bold ${
+                              selected
+                                ? "border-blue-600 bg-blue-600 text-white dark:border-blue-500 dark:bg-blue-500"
+                                : "border-neutral-300 bg-white dark:border-neutral-600 dark:bg-neutral-900"
+                            }`}
+                          >
+                            {selected ? "✓" : ""}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                              <span className="truncate">{displayName}</span>
+                              {showLoginName && (
+                                <span className="rounded bg-neutral-200/70 px-1.5 py-0.5 font-mono text-[10px] text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+                                  @{profile.account_name}
+                                </span>
+                              )}
+                              <span className="font-mono text-[11px] font-normal text-neutral-500 dark:text-neutral-400">
+                                ID {profile.user_id}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 truncate font-mono text-xs text-neutral-500 dark:text-neutral-400">
+                              {profile.shortcuts_vdf_path}
+                            </div>
                           </div>
                         </div>
                         {selected && (
