@@ -21,6 +21,7 @@ import type {
   MmapStatus,
   RecompManifest,
   ScaffoldedDirectories,
+  ScaffoldedEntry,
   ScoresCatalog,
   SteamInjectResult,
   SteamShortcutRequest,
@@ -1327,6 +1328,28 @@ export const api = {
       ];
     }
     return invoke<SteamUserProfile[]>("get_steam_profiles");
+  },
+
+  async listScaffoldedEntries(
+    defaultDir: string,
+    kind: "file" | "directory" | "any",
+    extensions?: string[]
+  ): Promise<ScaffoldedEntry[]> {
+    if (!isTauriRuntime()) {
+      return [];
+    }
+    return invoke<ScaffoldedEntry[]>("list_scaffolded_entries_cmd", {
+      defaultDir,
+      kind,
+      extensions: extensions ?? [],
+    });
+  },
+
+  async getSelfAppPath(): Promise<string> {
+    if (!isTauriRuntime()) {
+      return "/opt/Hand-Compiled.AppImage";
+    }
+    return invoke<string>("get_self_app_path");
   },
 
   async injectSteamShortcut(

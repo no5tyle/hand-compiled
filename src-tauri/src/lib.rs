@@ -444,6 +444,47 @@ async fn inject_steam_shortcut(
 }
 
 #[tauri::command]
+async fn list_scaffolded_entries_cmd(
+    state: State<'_, AppState>,
+    default_dir: String,
+    kind: String,
+    extensions: Option<Vec<String>>,
+) -> Result<Vec<crate::storage::ScaffoldedEntry>, String> {
+    let cfg = state.config.lock().await.clone();
+    let root = PathBuf::from(shellexpand::tilde(&cfg.user_data_root).into_owned());
+    let dirs = scaffold_user_directories(&cfg.user_data_root).unwrap_or_else(|_| ScaffoldedDirectories {
+        root: root.to_string_lossy().to_string(),
+        roms: root.join("roms").to_string_lossy().to_string(),
+        bios: root.join("bios").to_string_lossy().to_string(),
+        keys: root.join("keys").to_string_lossy().to_string(),
+        firmware: root.join("firmware").to_string_lossy().to_string(),
+        saves: root.join("saves").to_string_lossy().to_string(),
+        mods: root.join("mods").to_string_lossy().to_string(),
+        logs: root.join("logs").to_string_lossy().to_string(),
+        tokens: HashMap::new(),
+    });
+    Ok(crate::storage::list_scaffolded_entries(
+        &default_dir,
+        &kind,
+        &extensions.unwrap_or_default(),
+        &dirs,
+    ))
+}
+
+#[tauri::command]
+fn get_self_app_path() -> Result<String, String> {
+    if let Ok(appimage) = std::env::var("APPIMAGE") {
+        let trimmed = appimage.trim();
+        if !trimmed.is_empty() && PathBuf::from(trimmed).exists() {
+            return Ok(trimmed.to_string());
+        }
+    }
+    std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .map_err(|e| format!("Failed to locate Hand Compiled executable: {e}"))
+}
+
+#[tauri::command]
 async fn search_recompiler_artwork(
     state: State<'_, AppState>,
     source: ArtworkSource,
@@ -598,6 +639,8 @@ pub fn run() {
             fix_mmap_min_addr,
             get_steam_profiles,
             inject_steam_shortcut,
+            list_scaffolded_entries_cmd,
+            get_self_app_path,
             search_recompiler_artwork,
             fetch_game_artwork,
             get_app_version,
