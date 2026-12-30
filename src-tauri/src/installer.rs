@@ -120,7 +120,10 @@ pub fn build_install_shell_script(manifest: &RecompManifest) -> Result<(String, 
         .ok_or_else(|| format!("Missing repo_url for '{}'", manifest.name))?;
     let repo_q = shell_single_quote(repo_url);
 
-    let mut steps = vec!["set -e".to_string()];
+    let mut steps = vec![
+        "set -e".to_string(),
+        crate::deps::build_parallelism_prelude(),
+    ];
 
     let dep_registry = load_cached_or_fallback_dependencies();
     let dep_prelude = build_auto_install_prelude(&manifest.dependencies, &dep_registry);

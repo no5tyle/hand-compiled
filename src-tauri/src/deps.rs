@@ -362,6 +362,27 @@ fn collect_specs(
     out
 }
 
+/// Generates a POSIX shell snippet that reserves CPU cores and RAM during heavy
+/// C/C++/Rust builds so handheld UIs (WebKitGTK/Gamescope) don't freeze or thrash swap.
+pub fn build_parallelism_prelude() -> String {
+    [
+        "HC_CORES=\"$(nproc 2>/dev/null || echo 4)\"",
+        "if [ \"$HC_CORES\" -gt 2 ]; then HC_BUILD_JOBS=$((HC_CORES - 2)); else HC_BUILD_JOBS=1; fi",
+        "if [ -r /proc/meminfo ]; then",
+        "  HC_MEM_KB=\"$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)\"",
+        "  if [ \"${HC_MEM_KB:-0}\" -gt 0 ] && [ \"$HC_MEM_KB\" -lt 14680064 ] && [ \"$HC_BUILD_JOBS\" -gt 6 ]; then",
+        "    HC_BUILD_JOBS=6",
+        "  fi",
+        "fi",
+        "export HC_BUILD_JOBS",
+        "export MAKEFLAGS=\"${MAKEFLAGS:--j$HC_BUILD_JOBS}\"",
+        "export CMAKE_BUILD_PARALLEL_LEVEL=\"${CMAKE_BUILD_PARALLEL_LEVEL:-$HC_BUILD_JOBS}\"",
+        "export CARGO_BUILD_JOBS=\"${CARGO_BUILD_JOBS:-$HC_BUILD_JOBS}\"",
+        "echo \"[Hand Compiled] Parallel build jobs: $HC_BUILD_JOBS (of $HC_CORES cores)\"",
+    ]
+    .join("\n")
+}
+
 /// Generates a POSIX shell prelude that:
 /// 1. Detects the active distro family (`/etc/os-release`) inside the build environment.
 /// 2. Checks declared `build` and `tools` dependencies via their registry probes.

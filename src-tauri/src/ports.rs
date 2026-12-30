@@ -969,7 +969,10 @@ async fn run_port_install_pipeline(
             fs::create_dir_all(&build_dir)
                 .map_err(|e| format!("Failed to create build dir: {e}"))?;
 
-            let mut script_lines = vec!["set -e".to_string()];
+            let mut script_lines = vec![
+                "set -e".to_string(),
+                crate::deps::build_parallelism_prelude(),
+            ];
             let dep_registry = load_cached_or_fallback_dependencies();
             let dep_prelude = build_auto_install_prelude(&recipe.dependencies, &dep_registry);
             if !dep_prelude.is_empty() {

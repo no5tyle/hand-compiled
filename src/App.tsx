@@ -339,18 +339,48 @@ export default function App() {
   useEffect(() => {
     let active = true;
     let cleanup: (() => void) | undefined;
+    let pendingLogs: JobLogEvent[] = [];
+    let flushTimer: number | null = null;
+
+    const flushLogs = () => {
+      flushTimer = null;
+      if (!active || pendingLogs.length === 0) return;
+      const batch = pendingLogs;
+      pendingLogs = [];
+      setLogs((prev) => {
+        const next = prev.concat(batch);
+        return next.length > 1500 ? next.slice(next.length - 1500) : next;
+      });
+    };
+
     api
       .subscribeJobEvents({
         onStarted: (ev) => {
+          pendingLogs = [];
+          if (flushTimer !== null) {
+            window.clearTimeout(flushTimer);
+            flushTimer = null;
+          }
           setCurrentJob(ev);
           setLastFinished(null);
           setLogs([]);
           setIsRunning(true);
         },
         onLog: (ev) => {
-          setLogs((prev) => [...prev.slice(-1500), ev]);
+          pendingLogs.push(ev);
+          if (pendingLogs.length > 1500) {
+            pendingLogs = pendingLogs.slice(pendingLogs.length - 1500);
+          }
+          if (flushTimer === null) {
+            flushTimer = window.setTimeout(flushLogs, 100);
+          }
         },
         onFinished: (ev) => {
+          if (flushTimer !== null) {
+            window.clearTimeout(flushTimer);
+            flushTimer = null;
+          }
+          flushLogs();
           setLastFinished(ev);
           setIsRunning(false);
           api.getToolStatuses().then(setToolStatuses).catch(() => {});
