@@ -215,8 +215,35 @@ fn resolve_path_if_relative(raw: &str, base_dir: &Path) -> String {
     }
 }
 
+/// Validates and normalizes CLI recompiler input values against the tool's declared input fields:
+/// - Applies non-empty `default_value` when a field is omitted
+/// - Supplies `""` for omitted optional (`required: false`) fields such as `extra_args`
+/// - Rejects missing or blank `required: true` fields with a clear error message
+pub fn normalize_recompiler_inputs(
+    fields: &[RecompilerInputField],
+    provided: &HashMap<String, String>,
+) -> Result<HashMap<String, String>, String> {
+    let mut normalized = provided.clone();
+    for field in fields {
+        let current = normalized
+            .get(&field.key)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        if current.is_empty() {
+            if !field.default_value.trim().is_empty() {
+                normalized.insert(field.key.clone(), field.default_value.clone());
+            } else if field.required {
+                return Err(format!("Missing required input: '{}'", field.label));
+            } else {
+                normalized.insert(field.key.clone(), String::new());
+            }
+        }
+    }
+    Ok(normalized)
+}
+
 /// Interpolate `{placeholder}` tokens across an argument list.
-/// Empty optional placeholders like `{extra_args}` are cleanly omitted if empty;
+/// Empty or omitted optional placeholders like `{extra_args}` are cleanly omitted;
 /// space-separated extra args are split when the key is `extra_args`.
 pub fn render_args_template(
     template: &[String],
@@ -225,6 +252,9 @@ pub fn render_args_template(
     let mut rendered = Vec::with_capacity(template.len());
     for arg in template {
         let mut current = arg.clone();
+        if current == "{extra_args}" && !values.contains_key("extra_args") {
+            continue;
+        }
         for (k, v) in values {
             let token = format!("{{{k}}}");
             if current == token && k == "extra_args" {
@@ -624,8 +654,44 @@ mod tests {
         let args = render_args_template(&template, &values).unwrap();
         assert_eq!(args, vec!["switchrecomp.py", "/games/dump", "-o", "/games/out"]);
 
+        // Completely omitting extra_args from the HashMap should also succeed
+        values.remove("extra_args");
+        let args_without_key = render_args_template(&template, &values).unwrap();
+        assert_eq!(
+            args_without_key,
+            vec!["switchrecomp.py", "/games/dump", "-o", "/games/out"]
+        );
+
         values.remove("output_dir");
         assert!(render_args_template(&template, &values).is_err());
+    }
+
+    #[test]
+    fn normalizes_optional_and_default_recompiler_inputs() {
+        let switch_tool = builtin_starter_manifests()
+            .into_iter()
+            .find(|m| m.id == "switch2recomp")
+            .unwrap();
+        let recomp = switch_tool.recompiler.unwrap();
+
+        let mut provided = HashMap::new();
+        provided.insert("exefs_romfs_dir".to_string(), "/roms/switch/game.nsp".to_string());
+
+        let normalized = normalize_recompiler_inputs(&recomp.inputs, &provided).unwrap();
+        assert_eq!(normalized.get("extra_args").map(String::as_str), Some(""));
+        assert!(
+            !normalized
+                .get("output_dir")
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true),
+            "default_value for output_dir should be applied"
+        );
+
+        let args = render_args_template(&recomp.args_template, &normalized).unwrap();
+        assert_eq!(args[0], "switchrecomp.py");
+        assert_eq!(args[1], "/roms/switch/game.nsp");
+        assert_eq!(args[2], "-o");
+        assert_eq!(args.len(), 4);
     }
 
     #[test]
