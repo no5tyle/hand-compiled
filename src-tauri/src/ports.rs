@@ -827,6 +827,133 @@ async fn run_port_install_pipeline(
                 make_executable(&bin);
                 let bin_str = bin.to_string_lossy().to_string();
                 emit_log(app, job_id, "stdout", format!("Detected executable: {bin_str}"));
+
+                // If a Switch github_release port (e.g. Savage Wind) was given a .nsp instead of
+                // an extracted exefs/ + romfs/ folder, extract it via hactool automatically.
+                let nsp_dump_key = if recipe.platform.eq_ignore_ascii_case("Switch") {
+                    recipe
+                        .required_files
+                        .iter()
+                        .find(|rf| {
+                            rf.kind == "directory"
+                                && rf.default_dir == "$ROMS/switch"
+                                && user_files
+                                    .get(&rf.id)
+                                    .is_some_and(|p| crate::nsp::is_nsp_path(p))
+                        })
+                        .map(|rf| rf.id.clone())
+                } else {
+                    None
+                };
+
+                if let Some(ref dump_id) = nsp_dump_key {
+                    let base_nsp = user_files.get(dump_id).cloned().unwrap_or_default();
+                    let update_nsp = user_files
+                        .get("update_nsp")
+                        .map(|s| s.trim())
+                        .filter(|s| !s.is_empty());
+                    let prod_keys = user_files
+                        .get("prod_keys")
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| crate::nsp::detect_switch_prod_keys(&cfg.user_data_root))
+                        .ok_or_else(|| {
+                            "Switch .nsp extraction requires prod.keys. Place prod.keys in ~/HandCompiled/keys/prod.keys or select it in the form."
+                                .to_string()
+                        })?;
+
+                    let extracted_dir = default_data_dir().join("extracted").join(&recipe.id);
+                    let mut extract_lines = vec!["set -e".to_string()];
+                    let dep_registry = load_cached_or_fallback_dependencies();
+                    let mut hactool_deps = crate::deps::EntryDependencies::default();
+                    hactool_deps.tools.push("hactool".to_string());
+                    let dep_prelude = build_auto_install_prelude(&hactool_deps, &dep_registry);
+                    if !dep_prelude.is_empty() {
+                        extract_lines.push(dep_prelude);
+                    }
+                    extract_lines.push(crate::nsp::build_switch_extracted_dir_script(
+                        &base_nsp,
+                        update_nsp,
+                        &prod_keys,
+                        &extracted_dir,
+                    ));
+
+                    let plan = build_execution_plan(
+                        "sh",
+                        &["-c".to_string(), extract_lines.join("\n")],
+                        None,
+                        HashMap::new(),
+                        true,
+                        env_info,
+                        cfg,
+                    );
+                    emit_log(
+                        app,
+                        job_id,
+                        "system",
+                        format!(
+                            "Extracting Switch .NSP for {} -> {}",
+                            recipe.name,
+                            extracted_dir.display()
+                        ),
+                    );
+                    if plan.via_distrobox {
+                        if let Some(ref container) = plan.container {
+                            crate::runner::ensure_distrobox_container_ready(app, job_id, container)
+                                .await?;
+                        }
+                    }
+
+                    let mut cmd = Command::new(&plan.program);
+                    crate::distro::sanitize_tokio_command(&mut cmd);
+                    let mut child = cmd
+                        .args(&plan.args)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped())
+                        .spawn()
+                        .map_err(|e| format!("Failed to start NSP extraction: {e}"))?;
+
+                    let stdout_handle = child.stdout.take().map(|out| {
+                        let app_clone = app.clone();
+                        let jid = job_id.to_string();
+                        tokio::spawn(async move {
+                            use tokio::io::{AsyncBufReadExt, BufReader};
+                            let mut lines = BufReader::new(out).lines();
+                            while let Ok(Some(line)) = lines.next_line().await {
+                                emit_log(&app_clone, &jid, "stdout", line);
+                            }
+                        })
+                    });
+                    let stderr_handle = child.stderr.take().map(|err| {
+                        let app_clone = app.clone();
+                        let jid = job_id.to_string();
+                        tokio::spawn(async move {
+                            use tokio::io::{AsyncBufReadExt, BufReader};
+                            let mut lines = BufReader::new(err).lines();
+                            while let Ok(Some(line)) = lines.next_line().await {
+                                emit_log(&app_clone, &jid, "stderr", line);
+                            }
+                        })
+                    });
+                    let status = child
+                        .wait()
+                        .await
+                        .map_err(|e| format!("Failed waiting for NSP extraction: {e}"))?;
+                    if let Some(h) = stdout_handle {
+                        let _ = h.await;
+                    }
+                    if let Some(h) = stderr_handle {
+                        let _ = h.await;
+                    }
+                    if !status.success() {
+                        return Err(format!(
+                            "NSP extraction failed with exit code {:?}",
+                            status.code()
+                        ));
+                    }
+                }
+
                 let manifest = write_port_manifest(
                     recipe,
                     &install_dir,
