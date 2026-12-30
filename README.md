@@ -143,7 +143,7 @@ When installing a port or configuring a recompiler, file pickers open directly t
 
 ### Download Portable AppImage
 
-Grab the latest **`Hand-Compiled-Linux-AppImage`** artifact from [GitHub Actions](https://github.com/no5tyle/hand-compiled/actions/workflows/build-appimage.yml):
+Grab the latest **Linux `.AppImage`** from [GitHub Releases](https://github.com/no5tyle/hand-compiled/releases/latest):
 
 ```bash
 chmod +x Hand*.AppImage
