@@ -35,9 +35,98 @@ pub type VdfMap = Vec<(String, VdfValue)>;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SteamUserProfile {
     pub user_id: String,
+    #[serde(default)]
+    pub persona_name: Option<String>,
+    #[serde(default)]
+    pub account_name: Option<String>,
     pub shortcuts_vdf_path: String,
     pub shortcuts_exists: bool,
     pub steam_root: String,
+}
+
+const STEAM_ID64_BASE: u64 = 76561197960265728;
+
+fn parse_text_vdf_kv(line: &str) -> Option<(&str, &str)> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with('"') {
+        return None;
+    }
+    let rest = &trimmed[1..];
+    let key_end = rest.find('"')?;
+    let key = &rest[..key_end];
+    let after_key = rest[key_end + 1..].trim_start();
+    if !after_key.starts_with('"') {
+        return None;
+    }
+    let val_rest = &after_key[1..];
+    let val_end = val_rest.find('"')?;
+    Some((key, &val_rest[..val_end]))
+}
+
+/// Extracts `PersonaName` from a Steam user's `config/localconfig.vdf`.
+fn read_localconfig_persona_name(localconfig_path: &Path) -> Option<String> {
+    let raw = fs::read_to_string(localconfig_path).ok()?;
+    for line in raw.lines() {
+        if let Some((k, v)) = parse_text_vdf_kv(line) {
+            if k.eq_ignore_ascii_case("PersonaName") && !v.trim().is_empty() {
+                return Some(v.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Extracts `(account_name, persona_name)` for a numeric `user_id` from `<steam_base>/config/loginusers.vdf`.
+fn read_loginusers_names(steam_base: &Path, user_id: &str) -> (Option<String>, Option<String>) {
+    let Ok(uid_num) = user_id.parse::<u64>() else {
+        return (None, None);
+    };
+    let target_steamid64 = (STEAM_ID64_BASE + uid_num).to_string();
+    let loginusers_path = steam_base.join("config").join("loginusers.vdf");
+    let Ok(raw) = fs::read_to_string(loginusers_path) else {
+        return (None, None);
+    };
+
+    let mut depth = 0i32;
+    let mut pending_key: Option<String> = None;
+    let mut in_target = false;
+    let mut target_depth = 0i32;
+    let mut account_name: Option<String> = None;
+    let mut persona_name: Option<String> = None;
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed == "{" {
+            depth += 1;
+            if pending_key.as_deref() == Some(target_steamid64.as_str()) {
+                in_target = true;
+                target_depth = depth;
+            }
+            pending_key = None;
+            continue;
+        }
+        if trimmed == "}" {
+            if in_target && depth == target_depth {
+                break;
+            }
+            depth -= 1;
+            continue;
+        }
+        if let Some((k, v)) = parse_text_vdf_kv(trimmed) {
+            if in_target && depth == target_depth {
+                if k.eq_ignore_ascii_case("AccountName") && !v.trim().is_empty() {
+                    account_name = Some(v.trim().to_string());
+                } else if k.eq_ignore_ascii_case("PersonaName") && !v.trim().is_empty() {
+                    persona_name = Some(v.trim().to_string());
+                }
+            }
+            pending_key = None;
+        } else if trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2 {
+            pending_key = Some(trimmed[1..trimmed.len() - 1].to_string());
+        }
+    }
+
+    (account_name, persona_name)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -303,8 +392,16 @@ pub fn discover_steam_profiles(custom_userdata_dir: Option<&str>) -> Vec<SteamUs
             if !seen_canonical.insert(canonical_key) {
                 continue;
             }
+            let (login_account, login_persona) = userdata_root
+                .parent()
+                .map(|steam_base| read_loginusers_names(steam_base, user_id))
+                .unwrap_or((None, None));
+            let persona_name = read_localconfig_persona_name(&config_dir.join("localconfig.vdf"))
+                .or(login_persona);
             profiles.push(SteamUserProfile {
                 user_id: user_id.to_string(),
+                persona_name,
+                account_name: login_account,
                 shortcuts_vdf_path: vdf_path.to_string_lossy().to_string(),
                 shortcuts_exists: vdf_path.exists(),
                 steam_root: userdata_root.to_string_lossy().to_string(),
@@ -551,5 +648,36 @@ mod tests {
         } else {
             panic!("Expected shortcuts map");
         }
+    }
+
+    #[test]
+    fn parses_steam_account_and_persona_names_from_vdf() {
+        let dir = tempdir().unwrap();
+        let uid = "123456";
+        let steamid64 = STEAM_ID64_BASE + 123456u64;
+        let cfg_dir = dir.path().join("config");
+        fs::create_dir_all(&cfg_dir).unwrap();
+        fs::write(
+            cfg_dir.join("loginusers.vdf"),
+            format!(
+                "\"users\"\n{{\n\t\"{steamid64}\"\n\t{{\n\t\t\"AccountName\"\t\t\"simonlogin\"\n\t\t\"PersonaName\"\t\t\"Simon\"\n\t}}\n}}\n"
+            ),
+        )
+        .unwrap();
+
+        let (acct, persona) = read_loginusers_names(dir.path(), uid);
+        assert_eq!(acct.as_deref(), Some("simonlogin"));
+        assert_eq!(persona.as_deref(), Some("Simon"));
+
+        let lc_path = cfg_dir.join("localconfig.vdf");
+        fs::write(
+            &lc_path,
+            "\"UserLocalConfigStore\"\n{\n\t\"friends\"\n\t{\n\t\t\"PersonaName\"\t\t\"Simon Deck\"\n\t}\n}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_localconfig_persona_name(&lc_path).as_deref(),
+            Some("Simon Deck")
+        );
     }
 }

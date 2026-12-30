@@ -35,8 +35,11 @@ pub struct LauncherConfig {
     pub user_data_root: String,
     /// Optional custom Steam userdata directory override
     pub steam_userdata_dir: Option<String>,
-    /// Preferred Steam user ID inside userdata/<id>/config/shortcuts.vdf
+    /// Preferred Steam user ID inside userdata/<id>/config/shortcuts.vdf (legacy single-select)
     pub preferred_steam_user_id: Option<String>,
+    /// Selected Steam user IDs for multi-account shortcut injection
+    #[serde(default)]
+    pub preferred_steam_user_ids: Vec<String>,
     /// Optional SteamGridDB API key for fetching cover/hero/logo artwork
     pub steamgriddb_api_key: Option<String>,
     /// Remote catalog.json URL (defaults to official hand-compiled-catalog on GitHub)
@@ -66,6 +69,7 @@ impl Default for LauncherConfig {
             user_data_root: user_root.to_string_lossy().to_string(),
             steam_userdata_dir: None,
             preferred_steam_user_id: None,
+            preferred_steam_user_ids: Vec::new(),
             steamgriddb_api_key: None,
             catalog_url: crate::catalog::DEFAULT_CATALOG_URL.to_string(),
             big_picture_fullscreen: false,
