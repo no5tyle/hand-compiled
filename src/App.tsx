@@ -555,10 +555,16 @@ export default function App() {
     async (
       recipe: GamePortRecipe,
       userAssetPath?: string,
-      userFiles?: Record<string, string>
+      userFiles?: Record<string, string>,
+      moveFiles?: boolean
     ) => {
       try {
-        await api.installPortRecipe(recipe.id, userAssetPath, userFiles);
+        await api.installPortRecipe(
+          recipe.id,
+          userAssetPath,
+          userFiles,
+          moveFiles
+        );
         setActiveTab("console");
         notify(`Installing ${recipe.name}...`, "info");
       } catch (err) {

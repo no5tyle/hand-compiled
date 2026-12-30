@@ -36,7 +36,8 @@ interface PortsViewProps {
   onInstallPort: (
     recipe: GamePortRecipe,
     userAssetPath?: string,
-    userFiles?: Record<string, string>
+    userFiles?: Record<string, string>,
+    moveFiles?: boolean
   ) => void;
   onOpenInstalledGame: (manifestId: string) => void;
   onGoToLinuxSettings: () => void;
@@ -92,6 +93,7 @@ export const PortsView: React.FC<PortsViewProps> = ({
   const [missingRequiredError, setMissingRequiredError] = useState<string | null>(
     null
   );
+  const [moveAssets, setMoveAssets] = useState<boolean>(false);
   const listRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const availablePlatforms = useMemo(() => {
@@ -720,6 +722,26 @@ export const PortsView: React.FC<PortsViewProps> = ({
                       {missingRequiredError}
                     </p>
                   )}
+
+                  {activePort.install.strategy !== "build_recipe" &&
+                    activeRequiredFiles.some((rf) => rf.kind === "file") && (
+                      <label className="flex cursor-pointer items-start gap-2.5 border-t border-neutral-200 pt-3 text-xs text-neutral-700 dark:border-neutral-800 dark:text-neutral-300">
+                        <input
+                          type="checkbox"
+                          checked={moveAssets}
+                          onChange={(e) => setMoveAssets(e.target.checked)}
+                          className="mt-0.5 h-3.5 w-3.5 rounded border-neutral-300 text-blue-600 focus:ring-blue-500 dark:border-neutral-600 dark:bg-neutral-900"
+                        />
+                        <span>
+                          <span className="font-medium text-neutral-900 dark:text-neutral-100">
+                            Move files instead of copying
+                          </span>{" "}
+                          <span className="text-neutral-500 dark:text-neutral-400">
+                            (avoids duplicating large ISOs — removes the original after moving)
+                          </span>
+                        </span>
+                      </label>
+                    )}
                 </div>
               )}
 
@@ -757,7 +779,12 @@ export const PortsView: React.FC<PortsViewProps> = ({
                       activeRequiredFiles[0]
                         ? cleanedFiles[activeRequiredFiles[0].id]
                         : undefined;
-                    onInstallPort(activePort, primary, cleanedFiles);
+                    onInstallPort(
+                      activePort,
+                      primary,
+                      cleanedFiles,
+                      activePort.install.strategy !== "build_recipe" && moveAssets
+                    );
                   }}
                   className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-blue-700 active:bg-blue-800"
                 >
