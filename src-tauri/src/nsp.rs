@@ -48,10 +48,10 @@ pub fn detect_switch_prod_keys(user_data_root: &str) -> Option<String> {
 fn hactool_bktr_patch_lines() -> Vec<String> {
     vec![
         "HC_HACTOOL_SRC=\"$HOME/.local/share/hand-compiled/tools/hactool\"".to_string(),
-        "if [ -f \"$HC_HACTOOL_SRC/nca.c\" ] && grep -Eq 'subsection_header\\.offset \\+ sb->subsection_header\\.size != ctx->size|subsection_block->total_size != sb->subsection_header\\.offset\\)' \"$HC_HACTOOL_SRC/nca.c\"; then".to_string(),
+        "if [ -f \"$HC_HACTOOL_SRC/nca.c\" ] && { grep -Eq 'subsection_header\\.offset \\+ sb->subsection_header\\.size != ctx->size|subsection_block->total_size != sb->subsection_header\\.offset\\)' \"$HC_HACTOOL_SRC/nca.c\" || ! grep -q 'MNG_TITLE_KEYS' \"$HC_HACTOOL_SRC/main.c\" 2>/dev/null; }; then".to_string(),
         "  if command -v python3 >/dev/null 2>&1 && command -v make >/dev/null 2>&1; then".to_string(),
-        "    echo \"[Hand Compiled] Patching hactool BKTR layout checks for Switch update compatibility...\"".to_string(),
-        "    python3 - \"$HC_HACTOOL_SRC/nca.c\" <<'PY'\nimport sys\np = sys.argv[1]\ns = open(p, 'r', encoding='utf-8').read()\norig = s\nold1 = 'sb->relocation_header.offset + sb->relocation_header.size != sb->subsection_header.offset ||\\n            sb->subsection_header.offset + sb->subsection_header.size != ctx->size'\nnew1 = 'sb->relocation_header.offset + sb->relocation_header.size > sb->subsection_header.offset ||\\n            sb->subsection_header.offset + sb->subsection_header.size > ctx->size'\nold2 = 'if (ctx->bktr_ctx.subsection_block->total_size != sb->subsection_header.offset) {'\nnew2 = 'if (ctx->bktr_ctx.subsection_block->total_size != sb->subsection_header.offset && (sb->relocation_header.size > sb->subsection_header.offset || ctx->bktr_ctx.subsection_block->total_size != sb->subsection_header.offset - sb->relocation_header.size)) {'\nif old1 in s:\n    s = s.replace(old1, new1, 1)\nif old2 in s:\n    s = s.replace(old2, new2, 1)\nif s != orig:\n    open(p, 'w', encoding='utf-8').write(s)\nPY".to_string(),
+        "    echo \"[Hand Compiled] Patching hactool (BKTR + MNG_TITLE_KEYS) for Switch update compatibility...\"".to_string(),
+        "    python3 - \"$HC_HACTOOL_SRC\" <<'PY'\nimport os, sys\nroot = sys.argv[1]\nnca = os.path.join(root, 'nca.c')\ns = open(nca, 'r', encoding='utf-8').read()\norig = s\nold1 = 'sb->relocation_header.offset + sb->relocation_header.size != sb->subsection_header.offset ||\\n            sb->subsection_header.offset + sb->subsection_header.size != ctx->size'\nnew1 = 'sb->relocation_header.offset + sb->relocation_header.size > sb->subsection_header.offset ||\\n            sb->subsection_header.offset + sb->subsection_header.size > ctx->size'\nold2 = 'if (ctx->bktr_ctx.subsection_block->total_size != sb->subsection_header.offset) {'\nnew2 = 'if (ctx->bktr_ctx.subsection_block->total_size != sb->subsection_header.offset && (sb->relocation_header.size > sb->subsection_header.offset || ctx->bktr_ctx.subsection_block->total_size != sb->subsection_header.offset - sb->relocation_header.size)) {'\nif old1 in s:\n    s = s.replace(old1, new1, 1)\nif old2 in s:\n    s = s.replace(old2, new2, 1)\nif s != orig:\n    open(nca, 'w', encoding='utf-8').write(s)\nmain_c = os.path.join(root, 'main.c')\nif os.path.isfile(main_c):\n    ms = open(main_c, 'r', encoding='utf-8').read()\n    old_m = 'FILE *titlekeyfile = open_key_file(\"title\");'\n    new_m = 'FILE *titlekeyfile = getenv(\"MNG_TITLE_KEYS\") ? fopen(getenv(\"MNG_TITLE_KEYS\"), \"rb\") : open_key_file(\"title\");'\n    if old_m in ms:\n        open(main_c, 'w', encoding='utf-8').write(ms.replace(old_m, new_m, 1))\nPY".to_string(),
         "    if ( cd \"$HC_HACTOOL_SRC\" && make -j\"$(nproc 2>/dev/null || echo 2)\" >/dev/null 2>&1 ); then".to_string(),
         "      mkdir -p \"$HOME/.local/share/hand-compiled/tools/bin\"".to_string(),
         "      cp \"$HC_HACTOOL_SRC/hactool\" \"$HOME/.local/share/hand-compiled/tools/bin/hactool\" && chmod +x \"$HOME/.local/share/hand-compiled/tools/bin/hactool\"".to_string(),
@@ -246,18 +246,19 @@ pub fn build_nsp_extract_and_recomp_script(
             "fi".to_string(),
             "UPDATE_CTRL=\"$(find_nca_by_type \"$WORK_UPDATE\" Control)\"".to_string(),
             "if [ -n \"$UPDATE_CTRL\" ] && [ -f \"$UPDATE_CTRL\" ]; then CTRL_NCA=\"$UPDATE_CTRL\"; fi".to_string(),
-            "BASE_TK=\"$(find_titlekey \"$WORK_BASE\" \"$BASE_PROG\" \"$KEYS\")\"".to_string(),
             "UPDATE_TK=\"$(find_titlekey \"$WORK_UPDATE\" \"$UPDATE_PROG\" \"$KEYS\")\"".to_string(),
+            "TMP_TK_FILE=\"$WORK_UPDATE/title.keys\"".to_string(),
+            "rm -f \"$TMP_TK_FILE\"".to_string(),
+            "if command -v python3 >/dev/null 2>&1; then".to_string(),
+            "  python3 - \"$WORK_BASE\" \"$WORK_UPDATE\" \"$TMP_TK_FILE\" <<'PY'\nimport glob, os, struct, sys\nwork_base, work_upd, out_path = sys.argv[1], sys.argv[2], sys.argv[3]\nsig_sizes = {0x10000: 0x240, 0x10001: 0x140, 0x10002: 0x80, 0x10003: 0x240, 0x10004: 0x140, 0x10005: 0x80}\nentries = {}\nfor d in (work_base, work_upd):\n    for p in sorted(glob.glob(os.path.join(d, '*.tik'))):\n        try:\n            data = open(p, 'rb').read()\n            if len(data) < 0x2B0:\n                continue\n            sig = struct.unpack_from('<I', data, 0)[0]\n            base = sig_sizes.get(sig, 0x140)\n            if len(data) < base + 0x170:\n                continue\n            rid = data[base + 0x160:base + 0x170].hex().lower()\n            tk = data[base + 0x40:base + 0x50].hex().lower()\n            if rid != '0' * 32 and tk != '0' * 32:\n                entries[rid] = tk\n        except Exception:\n            pass\nif entries:\n    fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)\n    with os.fdopen(fd, 'w', encoding='utf-8') as f:\n        for rid, tk in entries.items():\n            f.write(f'{rid}={tk}\\n')\nPY".to_string(),
+            "fi".to_string(),
             "echo \"[Hand Compiled] Extracting merged base + update ExeFS and RomFS...\"".to_string(),
-            "if [ -n \"$BASE_TK\" ]; then".to_string(),
-            "  echo \"[Hand Compiled] Found base titlekey; extracting base RomFS separately so both layers decrypt cleanly...\"".to_string(),
-            "  \"$HACTOOL\" -k \"$KEYS\" --titlekey=\"$BASE_TK\" --romfs=\"$WORK_BASE/base_romfs.bin\" \"$BASE_PROG\" >/dev/null".to_string(),
-            "  rm -f \"$BASE_PROG\"".to_string(),
+            "if [ -f \"$TMP_TK_FILE\" ]; then".to_string(),
+            "  echo \"[Hand Compiled] Loaded base + update tickets into temporary title.keys for --basenca.\"".to_string(),
             "  if [ -n \"$UPDATE_TK\" ]; then".to_string(),
-            "    echo \"[Hand Compiled] Found update titlekey in NSP ticket / title.keys.\"".to_string(),
-            "    \"$HACTOOL\" -k \"$KEYS\" --titlekey=\"$UPDATE_TK\" --baseromfs=\"$WORK_BASE/base_romfs.bin\" --exefsdir=\"$EXTRACTED_DIR/exefs\" --romfsdir=\"$EXTRACTED_DIR/romfs\" \"$UPDATE_PROG\" >/dev/null".to_string(),
+            "    MNG_TITLE_KEYS=\"$TMP_TK_FILE\" \"$HACTOOL\" -k \"$KEYS\" --titlekey=\"$UPDATE_TK\" --basenca=\"$BASE_PROG\" --exefsdir=\"$EXTRACTED_DIR/exefs\" --romfsdir=\"$EXTRACTED_DIR/romfs\" \"$UPDATE_PROG\" >/dev/null".to_string(),
             "  else".to_string(),
-            "    \"$HACTOOL\" -k \"$KEYS\" --baseromfs=\"$WORK_BASE/base_romfs.bin\" --exefsdir=\"$EXTRACTED_DIR/exefs\" --romfsdir=\"$EXTRACTED_DIR/romfs\" \"$UPDATE_PROG\" >/dev/null".to_string(),
+            "    MNG_TITLE_KEYS=\"$TMP_TK_FILE\" \"$HACTOOL\" -k \"$KEYS\" --basenca=\"$BASE_PROG\" --exefsdir=\"$EXTRACTED_DIR/exefs\" --romfsdir=\"$EXTRACTED_DIR/romfs\" \"$UPDATE_PROG\" >/dev/null".to_string(),
             "  fi".to_string(),
             "elif [ -n \"$UPDATE_TK\" ]; then".to_string(),
             "  echo \"[Hand Compiled] Found titlekey in NSP ticket / title.keys.\"".to_string(),
@@ -546,7 +547,7 @@ mod tests {
             "/keys/prod.keys",
             &dir,
         );
-        assert!(script.contains("--baseromfs=\"$WORK_BASE/base_romfs.bin\""));
+        assert!(script.contains("MNG_TITLE_KEYS=\"$TMP_TK_FILE\""));
         assert!(script.contains("--basenca"));
         assert!(script.contains("exefs/main"));
         assert!(!script.contains("\nexec "));
@@ -567,7 +568,7 @@ mod tests {
         assert!(script.contains("find_titlekey"));
         assert!(script.contains("--basenca=\"$BASE_PROG\""));
         assert!(script.contains("update-exefs/main"));
-        assert!(script.contains("Patching hactool BKTR layout check"));
+        assert!(script.contains("Patching hactool (BKTR + MNG_TITLE_KEYS)"));
     }
 
     #[test]
