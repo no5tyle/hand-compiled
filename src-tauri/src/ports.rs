@@ -1079,6 +1079,8 @@ async fn run_port_install_pipeline(
                 })
                 .map(|rf| rf.id.clone());
 
+            let mut smm2_nsp_setup_snippet: Option<String> = None;
+
             if let Some(ref dump_id) = nsp_dump_key {
                 let base_nsp = effective_files
                     .get(dump_id)
@@ -1098,18 +1100,44 @@ async fn run_port_install_pipeline(
                             .to_string()
                     })?;
 
-                let extracted_dir = default_data_dir().join("extracted").join(&recipe.id);
-                let extract_snippet = crate::nsp::build_port_nsp_extract_script(
-                    &base_nsp,
-                    update_nsp,
-                    &prod_keys,
-                    &extracted_dir,
-                );
-                script_lines.push(extract_snippet);
-                effective_files.insert(
-                    dump_id.clone(),
-                    extracted_dir.to_string_lossy().to_string(),
-                );
+                if recipe.id == "smm2recomp" {
+                    // Use smm2recomp's own setup.py --source so every v3.0.3 build ID and SHA-256
+                    // hash is verified and RomFS matches upstream exactly (3801 files, no crash).
+                    let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+                    let base_exp = shellexpand::tilde(base_nsp.trim()).into_owned();
+                    let keys_exp = shellexpand::tilde(prod_keys.trim()).into_owned();
+                    let mut source_args = format!("--source {}", q(&base_exp));
+                    if let Some(upd) = update_nsp {
+                        let upd_exp = shellexpand::tilde(upd).into_owned();
+                        source_args.push_str(&format!(" --source {}", q(&upd_exp)));
+                    }
+                    let snippet = format!(
+                        "make -C recomp venv\n\
+HACTOOL=\"$(command -v hactool 2>/dev/null || true)\"\n\
+if [ -z \"$HACTOOL\" ] && [ -x \"$HOME/.local/share/hand-compiled/tools/bin/hactool\" ]; then HACTOOL=\"$HOME/.local/share/hand-compiled/tools/bin/hactool\"; fi\n\
+if [ -z \"$HACTOOL\" ] && [ -x \"$HOME/.local/bin/hactool\" ]; then HACTOOL=\"$HOME/.local/bin/hactool\"; fi\n\
+if [ -z \"$HACTOOL\" ] && [ -x \"/usr/local/bin/hactool\" ]; then HACTOOL=\"/usr/local/bin/hactool\"; fi\n\
+if [ -z \"$HACTOOL\" ]; then echo 'ERROR: hactool not found.' >&2; exit 1; fi\n\
+echo '[Hand Compiled] Running smm2recomp setup.py (verifies v3.0.3 hashes & extracts RomFS)...'\n\
+recomp/tools/venv/bin/python recomp/games/smm2/setup.py {source_args} --keys {keys_q} --hactool \"$HACTOOL\" --out recomp/private/smm2/extracted",
+                        source_args = source_args,
+                        keys_q = q(&keys_exp),
+                    );
+                    smm2_nsp_setup_snippet = Some(snippet);
+                } else {
+                    let extracted_dir = default_data_dir().join("extracted").join(&recipe.id);
+                    let extract_snippet = crate::nsp::build_port_nsp_extract_script(
+                        &base_nsp,
+                        update_nsp,
+                        &prod_keys,
+                        &extracted_dir,
+                    );
+                    script_lines.push(extract_snippet);
+                    effective_files.insert(
+                        dump_id.clone(),
+                        extracted_dir.to_string_lossy().to_string(),
+                    );
+                }
             }
 
             script_lines.extend(vec![
@@ -1123,6 +1151,10 @@ async fn run_port_install_pipeline(
                 ),
                 format!("cd '{}'", build_dir.display()),
             ]);
+
+            if let Some(snippet) = smm2_nsp_setup_snippet.as_ref() {
+                script_lines.push(snippet.clone());
+            }
 
             let primary_asset = if nsp_dump_key.is_some() {
                 nsp_dump_key
@@ -1144,6 +1176,18 @@ async fn run_port_install_pipeline(
             };
 
             for step in &recipe.install.build_steps {
+                if smm2_nsp_setup_snippet.is_some() {
+                    if step.trim() == "make -C recomp venv" {
+                        continue;
+                    }
+                    if step.contains("make -C recomp smm2 ") {
+                        script_lines.push(
+                            "SHADERC_ARG=$( [ -f /usr/lib64/libshaderc_shared.so ] || [ -f /usr/lib/libshaderc_shared.so ] && echo 'SHADERC=-lshaderc_shared' || echo 'SHADERC=-lshaderc' ); make -C recomp GAME=smm2 gen && make -C recomp GAME=smm2 -j\"${HC_BUILD_JOBS:-4}\" all \"$SHADERC_ARG\""
+                                .to_string(),
+                        );
+                        continue;
+                    }
+                }
                 let mut rendered = step
                     .replace("{output_dir}", &install_dir.to_string_lossy())
                     .replace("{asset_path}", &primary_asset);
