@@ -371,6 +371,8 @@ export interface PortInstallSpec {
   flatpak_app_id?: string | null;
   build_steps: string[];
   launch_args: string[];
+  prepare_args?: string[];
+  self_unpacks?: boolean;
 }
 
 export interface GamePortRecipe {
