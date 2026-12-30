@@ -131,10 +131,20 @@ pub fn build_nsp_extract_and_recomp_script(
         "  printf '%s' \"$found\"".to_string(),
         "}".to_string(),
         "".to_string(),
+        "find_titlekey() {".to_string(),
+        "  dir=\"$1\"; nca=\"$2\"; keys_file=\"$3\"".to_string(),
+        "  rights_id=\"$(\"$HACTOOL\" -k \"$keys_file\" \"$nca\" 2>/dev/null | awk '/Rights ID:/ {print toupper($3); exit}')\"".to_string(),
+        "  [ -n \"$rights_id\" ] || return 0".to_string(),
+        "  [ \"$rights_id\" = \"00000000000000000000000000000000\" ] && return 0".to_string(),
+        "  if command -v python3 >/dev/null 2>&1; then".to_string(),
+        "    python3 - \"$dir\" \"$rights_id\" \"$keys_file\" <<'PY'\nimport glob, os, struct, sys\ntik_dir, want_rid, keys_file = sys.argv[1], sys.argv[2].lower(), sys.argv[3]\nsig_sizes = {0x10000: 0x240, 0x10001: 0x140, 0x10002: 0x80, 0x10003: 0x240, 0x10004: 0x140, 0x10005: 0x80}\nfor p in glob.glob(os.path.join(tik_dir, '*.tik')):\n    try:\n        with open(p, 'rb') as f:\n            data = f.read()\n        if len(data) < 0x2B0:\n            continue\n        sig = struct.unpack_from('<I', data, 0)[0]\n        base = sig_sizes.get(sig, 0x140)\n        if len(data) < base + 0x170:\n            continue\n        rid = data[base + 0x160:base + 0x170].hex().lower()\n        if rid == want_rid:\n            tk = data[base + 0x40:base + 0x50].hex().lower()\n            if tk != '0' * 32:\n                sys.stdout.write(tk)\n                sys.exit(0)\n    except Exception:\n        pass\ntitle_keys_candidates = [\n    os.path.join(os.path.dirname(keys_file), 'title.keys'),\n    os.path.expanduser('~/.switch/title.keys'),\n]\nfor tkp in title_keys_candidates:\n    if not os.path.isfile(tkp):\n        continue\n    try:\n        with open(tkp, 'r', encoding='utf-8', errors='ignore') as f:\n            for line in f:\n                if '=' not in line:\n                    continue\n                k, v = line.split('=', 1)\n                if k.strip().lower() == want_rid:\n                    val = v.strip().lower()\n                    if len(val) == 32:\n                        sys.stdout.write(val)\n                        sys.exit(0)\n    except Exception:\n        pass\nPY".to_string(),
+        "  fi".to_string(),
+        "}".to_string(),
+        "".to_string(),
         "rm -rf \"$EXTRACTED_DIR/exefs\" \"$EXTRACTED_DIR/romfs\" \"$EXTRACTED_DIR/control\" \"$WORK_BASE\" \"$WORK_UPDATE\"".to_string(),
         "mkdir -p \"$EXTRACTED_DIR/exefs\" \"$EXTRACTED_DIR/romfs\" \"$WORK_BASE\"".to_string(),
         "echo \"[Hand Compiled] Unpacking base NSP with hactool...\"".to_string(),
-        "\"$HACTOOL\" -k \"$KEYS\" -t pfs0 --outdir=\"$WORK_BASE\" \"$BASE_NSP\" >/dev/null".to_string(),
+        "\"$HACTOOL\" -k \"$KEYS\" -t pfs0 --outdir=\"$WORK_BASE\" \"$BASE_NSP\" >/dev/null 2>&1 || \"$HACTOOL\" -k \"$KEYS\" -t pfs0 --outdir=\"$WORK_BASE\" \"$BASE_NSP\" >/dev/null".to_string(),
         "BASE_PROG=\"$(find_nca_by_type \"$WORK_BASE\" Program)\"".to_string(),
         "if [ -z \"$BASE_PROG\" ] || [ ! -f \"$BASE_PROG\" ]; then".to_string(),
         "  echo \"ERROR: Could not locate a Program NCA inside base NSP.\" >&2".to_string(),
@@ -152,7 +162,7 @@ pub fn build_nsp_extract_and_recomp_script(
             "fi".to_string(),
             "mkdir -p \"$WORK_UPDATE\"".to_string(),
             "echo \"[Hand Compiled] Unpacking update NSP with hactool...\"".to_string(),
-            "\"$HACTOOL\" -k \"$KEYS\" -t pfs0 --outdir=\"$WORK_UPDATE\" \"$UPDATE_NSP\" >/dev/null".to_string(),
+            "\"$HACTOOL\" -k \"$KEYS\" -t pfs0 --outdir=\"$WORK_UPDATE\" \"$UPDATE_NSP\" >/dev/null 2>&1 || \"$HACTOOL\" -k \"$KEYS\" -t pfs0 --outdir=\"$WORK_UPDATE\" \"$UPDATE_NSP\" >/dev/null".to_string(),
             "UPDATE_PROG=\"$(find_nca_by_type \"$WORK_UPDATE\" Program)\"".to_string(),
             "if [ -z \"$UPDATE_PROG\" ] || [ ! -f \"$UPDATE_PROG\" ]; then".to_string(),
             "  echo \"ERROR: Could not locate a Program NCA inside update NSP.\" >&2".to_string(),
@@ -160,20 +170,41 @@ pub fn build_nsp_extract_and_recomp_script(
             "fi".to_string(),
             "UPDATE_CTRL=\"$(find_nca_by_type \"$WORK_UPDATE\" Control)\"".to_string(),
             "if [ -n \"$UPDATE_CTRL\" ] && [ -f \"$UPDATE_CTRL\" ]; then CTRL_NCA=\"$UPDATE_CTRL\"; fi".to_string(),
+            "UPDATE_TK=\"$(find_titlekey \"$WORK_UPDATE\" \"$UPDATE_PROG\" \"$KEYS\")\"".to_string(),
             "echo \"[Hand Compiled] Extracting merged base + update ExeFS and RomFS...\"".to_string(),
-            "\"$HACTOOL\" -k \"$KEYS\" --basenca=\"$BASE_PROG\" --exefsdir=\"$EXTRACTED_DIR/exefs\" --romfsdir=\"$EXTRACTED_DIR/romfs\" \"$UPDATE_PROG\"".to_string(),
+            "if [ -n \"$UPDATE_TK\" ]; then".to_string(),
+            "  echo \"[Hand Compiled] Found titlekey in NSP ticket / title.keys.\"".to_string(),
+            "  \"$HACTOOL\" -k \"$KEYS\" --titlekey=\"$UPDATE_TK\" --basenca=\"$BASE_PROG\" --exefsdir=\"$EXTRACTED_DIR/exefs\" --romfsdir=\"$EXTRACTED_DIR/romfs\" \"$UPDATE_PROG\" >/dev/null".to_string(),
+            "else".to_string(),
+            "  \"$HACTOOL\" -k \"$KEYS\" --basenca=\"$BASE_PROG\" --exefsdir=\"$EXTRACTED_DIR/exefs\" --romfsdir=\"$EXTRACTED_DIR/romfs\" \"$UPDATE_PROG\" >/dev/null".to_string(),
+            "fi".to_string(),
         ]);
     } else {
         lines.extend(vec![
+            "BASE_TK=\"$(find_titlekey \"$WORK_BASE\" \"$BASE_PROG\" \"$KEYS\")\"".to_string(),
             "echo \"[Hand Compiled] Extracting base ExeFS and RomFS...\"".to_string(),
-            "\"$HACTOOL\" -k \"$KEYS\" --exefsdir=\"$EXTRACTED_DIR/exefs\" --romfsdir=\"$EXTRACTED_DIR/romfs\" \"$BASE_PROG\"".to_string(),
+            "if [ -n \"$BASE_TK\" ]; then".to_string(),
+            "  echo \"[Hand Compiled] Found titlekey in NSP ticket / title.keys.\"".to_string(),
+            "  \"$HACTOOL\" -k \"$KEYS\" --titlekey=\"$BASE_TK\" --exefsdir=\"$EXTRACTED_DIR/exefs\" --romfsdir=\"$EXTRACTED_DIR/romfs\" \"$BASE_PROG\" >/dev/null".to_string(),
+            "else".to_string(),
+            "  \"$HACTOOL\" -k \"$KEYS\" --exefsdir=\"$EXTRACTED_DIR/exefs\" --romfsdir=\"$EXTRACTED_DIR/romfs\" \"$BASE_PROG\" >/dev/null".to_string(),
+            "fi".to_string(),
         ]);
     }
 
     lines.extend(vec![
+        "if [ ! -f \"$EXTRACTED_DIR/exefs/main\" ]; then".to_string(),
+        "  echo \"ERROR: hactool finished but exefs/main was not extracted. Ensure the NSP contains a valid .tik ticket (or place title.keys next to prod.keys) and that prod.keys matches the game's firmware revision.\" >&2".to_string(),
+        "  exit 1".to_string(),
+        "fi".to_string(),
         "if [ -n \"$CTRL_NCA\" ] && [ -f \"$CTRL_NCA\" ]; then".to_string(),
         "  mkdir -p \"$EXTRACTED_DIR/control\"".to_string(),
-        "  \"$HACTOOL\" -k \"$KEYS\" --romfsdir=\"$EXTRACTED_DIR/control\" \"$CTRL_NCA\" >/dev/null 2>&1 || true".to_string(),
+        "  CTRL_TK=\"$(find_titlekey \"$WORK_BASE\" \"$CTRL_NCA\" \"$KEYS\")\"".to_string(),
+        "  if [ -n \"$CTRL_TK\" ]; then".to_string(),
+        "    \"$HACTOOL\" -k \"$KEYS\" --titlekey=\"$CTRL_TK\" --romfsdir=\"$EXTRACTED_DIR/control\" \"$CTRL_NCA\" >/dev/null 2>&1 || true".to_string(),
+        "  else".to_string(),
+        "    \"$HACTOOL\" -k \"$KEYS\" --romfsdir=\"$EXTRACTED_DIR/control\" \"$CTRL_NCA\" >/dev/null 2>&1 || true".to_string(),
+        "  fi".to_string(),
         "fi".to_string(),
         "find \"$EXTRACTED_DIR\" -name '._*' -delete 2>/dev/null || true".to_string(),
         "cleanup_nca".to_string(),
@@ -225,6 +256,9 @@ mod tests {
 
         assert!(script.contains("$HOME/.local/share/hand-compiled/tools/bin/hactool"));
         assert!(script.contains("-t pfs0 --outdir=\"$WORK_BASE\" \"$BASE_NSP\""));
+        assert!(script.contains("find_titlekey"));
+        assert!(script.contains("--titlekey=\"$BASE_TK\""));
+        assert!(script.contains("[ ! -f \"$EXTRACTED_DIR/exefs/main\" ]"));
         assert!(script.contains("--exefsdir=\"$EXTRACTED_DIR/exefs\" --romfsdir=\"$EXTRACTED_DIR/romfs\" \"$BASE_PROG\""));
         assert!(!script.contains("--basenca="));
         assert!(script.contains("exec 'python3' 'switchrecomp.py' \"$EXTRACTED_DIR\" '-o' '/home/deck/.local/share/hand-compiled/compiled/my-game'"));
@@ -248,6 +282,7 @@ mod tests {
         );
 
         assert!(script.contains("UPDATE_NSP='/roms/update.nsp'"));
+        assert!(script.contains("--titlekey=\"$UPDATE_TK\""));
         assert!(script.contains("--basenca=\"$BASE_PROG\" --exefsdir=\"$EXTRACTED_DIR/exefs\" --romfsdir=\"$EXTRACTED_DIR/romfs\" \"$UPDATE_PROG\""));
         assert!(script.contains("cleanup_nca"));
     }
