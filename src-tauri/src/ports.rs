@@ -11,7 +11,8 @@ use tokio::process::Command;
 use uuid::Uuid;
 
 use crate::catalog::{
-    load_cached_or_fallback_dependencies, GamePortRecipe, PortInstallStrategy,
+    load_cached_or_fallback_dependencies, load_cached_or_fallback_ports, GamePortRecipe,
+    PortInstallSpec, PortInstallStrategy,
 };
 use crate::config::{default_data_dir, LauncherConfig};
 use crate::deps::build_auto_install_prelude;
@@ -19,7 +20,7 @@ use crate::distro::SystemEnvironment;
 use crate::installer::extract_github_slug;
 use crate::manifest::{
     is_elf_binary, load_library, save_library, upsert_manifest_in_vec, RecompManifest, RecompMode,
-    StandaloneConfig,
+    StandaloneConfig, UpdateSpec, UpdateStrategy,
 };
 use crate::runner::{
     build_execution_plan, JobFinishedEvent, JobLogEvent, JobStartedEvent, EVENT_JOB_FINISHED,
@@ -458,6 +459,42 @@ fn emit_log(app: &AppHandle, job_id: &str, stream: &str, line: impl Into<String>
     );
 }
 
+fn default_update_from_install(install: &PortInstallSpec, repo_url: &str) -> UpdateSpec {
+    let strategy = match install.strategy {
+        PortInstallStrategy::GithubRelease | PortInstallStrategy::WindowsProton => {
+            UpdateStrategy::GithubRelease
+        }
+        PortInstallStrategy::GithubReleaseFlatpak => UpdateStrategy::GithubReleaseFlatpak,
+        PortInstallStrategy::BuildRecipe => UpdateStrategy::BuildRecipe,
+    };
+    let preserve_files = match strategy {
+        UpdateStrategy::GithubReleaseFlatpak => vec!["recomplauncher.json".to_string()],
+        _ => vec![
+            ".proton-prefix/".to_string(),
+            "saves/".to_string(),
+            "*.ini".to_string(),
+            "*.cfg".to_string(),
+            "*.toml".to_string(),
+            "*.json".to_string(),
+            "mods/".to_string(),
+            "textures/".to_string(),
+        ],
+    };
+    UpdateSpec {
+        strategy,
+        repo_url: Some(repo_url.to_string()),
+        asset_pattern: install.asset_pattern.clone(),
+        binary_hint: install.binary_hint.clone(),
+        flatpak_app_id: install.flatpak_app_id.clone(),
+        build_steps: install.build_steps.clone(),
+        command: None,
+        args_template: vec![],
+        working_dir: None,
+        replace_in_place: true,
+        preserve_files,
+    }
+}
+
 fn write_port_manifest(
     recipe: &GamePortRecipe,
     install_dir: &Path,
@@ -488,6 +525,10 @@ fn write_port_manifest(
         requires_mmap_min_addr_zero: recipe.requires_mmap_min_addr_zero,
         tags: recipe.tags.clone(),
         artwork_source: None,
+        update: recipe
+            .update
+            .clone()
+            .or_else(|| Some(default_update_from_install(&recipe.install, &recipe.repo_url))),
         dependencies: recipe.dependencies.clone(),
         standalone: Some(StandaloneConfig {
             binary_path: rel_or_abs_bin,
@@ -1616,6 +1657,575 @@ recomp/tools/venv/bin/python recomp/games/smm2/setup.py {source_args} --keys {ke
     }
 }
 
+/// Returns `true` if a relative path matches any `preserve_files` entry
+/// (supports directory prefixes ending in `/`, simple `*.ext` globs, or exact filenames).
+pub fn should_preserve_file(rel_path: &Path, preserve_patterns: &[String]) -> bool {
+    let rel_str = rel_path.to_string_lossy().replace('\\', "/");
+    let file_name = rel_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+
+    for pat_raw in preserve_patterns {
+        let pat = pat_raw.trim().replace('\\', "/");
+        if pat.is_empty() {
+            continue;
+        }
+        if let Some(dir_prefix) = pat.strip_suffix('/') {
+            if rel_str == dir_prefix
+                || rel_str.starts_with(&format!("{dir_prefix}/"))
+                || rel_str.contains(&format!("/{dir_prefix}/"))
+            {
+                return true;
+            }
+        } else if let Some(ext_suffix) = pat.strip_prefix('*') {
+            if file_name.ends_with(ext_suffix) || rel_str.ends_with(ext_suffix) {
+                return true;
+            }
+        } else if rel_str == pat || file_name == pat {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Atomically replaces `target_bin` with `new_bin` via a sibling `.update.tmp` file,
+/// preserving executable permissions and the exact target path (so Steam shortcuts stay valid).
+pub fn replace_binary_in_place(new_bin: &Path, target_bin: &Path) -> Result<(), String> {
+    let parent = target_bin
+        .parent()
+        .ok_or_else(|| format!("Invalid target binary path: {}", target_bin.display()))?;
+    fs::create_dir_all(parent)
+        .map_err(|e| format!("Failed to ensure directory {}: {e}", parent.display()))?;
+    let stem = target_bin
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("binary");
+    let tmp = parent.join(format!(".{stem}.update.tmp"));
+    fs::copy(new_bin, &tmp)
+        .map_err(|e| format!("Failed to stage updated binary {}: {e}", tmp.display()))?;
+    make_executable(&tmp);
+    fs::rename(&tmp, target_bin).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("Failed to replace binary {} in place: {e}", target_bin.display())
+    })?;
+    Ok(())
+}
+
+fn copy_updated_companions(
+    staging_dir: &Path,
+    install_dir: &Path,
+    new_bin: &Path,
+    target_bin: &Path,
+    preserve_patterns: &[String],
+) -> Result<usize, String> {
+    let src_root = new_bin.parent().unwrap_or(staging_dir);
+    let dst_root = target_bin.parent().unwrap_or(install_dir);
+    let mut updated_count = 0usize;
+    let mut files = Vec::new();
+    collect_files_recursive(src_root, 5, &mut files);
+
+    for src_file in files {
+        if src_file == new_bin {
+            continue;
+        }
+        let Ok(rel) = src_file.strip_prefix(src_root) else {
+            continue;
+        };
+        if rel.as_os_str().is_empty() {
+            continue;
+        }
+        let dst_file = dst_root.join(rel);
+        if dst_file.exists() && should_preserve_file(rel, preserve_patterns) {
+            continue;
+        }
+        if let Some(parent) = dst_file.parent() {
+            fs::create_dir_all(parent).ok();
+        }
+        if fs::copy(&src_file, &dst_file).is_ok() {
+            updated_count += 1;
+        }
+    }
+
+    Ok(updated_count)
+}
+
+fn resolve_update_spec_for_manifest(manifest: &RecompManifest) -> Result<UpdateSpec, String> {
+    if let Some(ref spec) = manifest.update {
+        return Ok(spec.clone());
+    }
+    let ports = load_cached_or_fallback_ports();
+    if let Some(recipe) = ports.iter().find(|p| p.id == manifest.id) {
+        if let Some(ref spec) = recipe.update {
+            return Ok(spec.clone());
+        }
+        return Ok(default_update_from_install(&recipe.install, &recipe.repo_url));
+    }
+    Err(format!(
+        "No update logic is defined for '{}'. Add an 'update' block to its recomplauncher.json or sync the catalog.",
+        manifest.name
+    ))
+}
+
+/// Updates an installed standalone recomp in place using its declared `UpdateSpec`
+/// (from `recomplauncher.json` or the matching catalog entry).
+pub async fn update_installed_recomp(
+    app: AppHandle,
+    manifest: RecompManifest,
+    env_info: SystemEnvironment,
+    cfg: LauncherConfig,
+) -> Result<String, String> {
+    let spec = resolve_update_spec_for_manifest(&manifest)?;
+    let job_id = Uuid::new_v4().to_string();
+    let title = format!("Update: {}", manifest.name);
+    let preview = format!(
+        "{:?} -> {}",
+        spec.strategy,
+        manifest
+            .standalone
+            .as_ref()
+            .map(|s| s.binary_path.as_str())
+            .unwrap_or("in-place")
+    );
+    let via_distrobox = matches!(
+        spec.strategy,
+        UpdateStrategy::BuildRecipe | UpdateStrategy::RecompilerCommand
+    ) && (env_info.is_immutable || cfg.force_distrobox);
+
+    let _ = app.emit(
+        EVENT_JOB_STARTED,
+        JobStartedEvent {
+            job_id: job_id.clone(),
+            manifest_id: manifest.id.clone(),
+            title,
+            command_preview: preview,
+            via_distrobox,
+            container: via_distrobox.then(|| cfg.distrobox_container.clone()),
+            started_at: Utc::now().to_rfc3339(),
+        },
+    );
+
+    let jid = job_id.clone();
+    tokio::spawn(async move {
+        let started = Instant::now();
+        let outcome =
+            run_recomp_update_pipeline(&app, &jid, &manifest, &spec, &env_info, &cfg).await;
+
+        match outcome {
+            Ok((updated_manifest, target_bin)) => {
+                let mut library = load_library(&cfg.library_dirs);
+                upsert_manifest_in_vec(&mut library, updated_manifest.clone());
+                let _ = save_library(&library);
+                if let Some(ref mp) = updated_manifest.manifest_path {
+                    if let Ok(json) = serde_json::to_string_pretty(&updated_manifest) {
+                        let _ = fs::write(mp, json);
+                    }
+                }
+                let _ = app.emit(EVENT_LIBRARY_UPDATED, &library);
+
+                emit_log(
+                    &app,
+                    &jid,
+                    "system",
+                    format!(
+                        "Updated '{}' in place -> {} (v{}).",
+                        updated_manifest.name, target_bin, updated_manifest.version
+                    ),
+                );
+                let _ = app.emit(
+                    EVENT_JOB_FINISHED,
+                    JobFinishedEvent {
+                        job_id: jid,
+                        manifest_id: manifest.id,
+                        exit_code: Some(0),
+                        success: true,
+                        cancelled: false,
+                        duration_ms: started.elapsed().as_millis() as u64,
+                        output_binary: Some(target_bin),
+                        registered_manifest: Some(updated_manifest),
+                    },
+                );
+            }
+            Err(err_msg) => {
+                emit_log(&app, &jid, "stderr", err_msg);
+                let _ = app.emit(
+                    EVENT_JOB_FINISHED,
+                    JobFinishedEvent {
+                        job_id: jid,
+                        manifest_id: manifest.id,
+                        exit_code: Some(1),
+                        success: false,
+                        cancelled: false,
+                        duration_ms: started.elapsed().as_millis() as u64,
+                        output_binary: None,
+                        registered_manifest: None,
+                    },
+                );
+            }
+        }
+    });
+
+    Ok(job_id)
+}
+
+async fn run_recomp_update_pipeline(
+    app: &AppHandle,
+    job_id: &str,
+    manifest: &RecompManifest,
+    spec: &UpdateSpec,
+    env_info: &SystemEnvironment,
+    cfg: &LauncherConfig,
+) -> Result<(RecompManifest, String), String> {
+    let standalone = manifest
+        .standalone
+        .as_ref()
+        .ok_or_else(|| "Entry is not a standalone installed recomp.".to_string())?;
+    let target_bin_str = shellexpand::tilde(&standalone.binary_path).into_owned();
+    let target_bin = PathBuf::from(&target_bin_str);
+    let install_dir = manifest
+        .manifest_path
+        .as_deref()
+        .and_then(|p| Path::new(p).parent().map(|d| d.to_path_buf()))
+        .or_else(|| {
+            standalone
+                .working_dir
+                .as_deref()
+                .map(|w| PathBuf::from(shellexpand::tilde(w).into_owned()))
+        })
+        .or_else(|| target_bin.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| port_install_dir(&manifest.id));
+
+    let staging_dir = default_data_dir()
+        .join("update-staging")
+        .join(format!("{}-{job_id}", manifest.id));
+    let _ = fs::remove_dir_all(&staging_dir);
+    fs::create_dir_all(&staging_dir)
+        .map_err(|e| format!("Failed to create staging dir {}: {e}", staging_dir.display()))?;
+
+    let result: Result<(RecompManifest, String), String> = match spec.strategy {
+        UpdateStrategy::GithubRelease | UpdateStrategy::GithubReleaseFlatpak => {
+            let repo_url = spec
+                .repo_url
+                .as_deref()
+                .or(manifest.repo_url.as_deref())
+                .ok_or_else(|| "Missing repo_url for update check.".to_string())?;
+            let slug = extract_github_slug(repo_url)
+                .ok_or_else(|| format!("Unsupported repo_url '{repo_url}'"))?;
+            let pattern = spec
+                .asset_pattern
+                .as_deref()
+                .ok_or_else(|| "Missing asset_pattern in update spec.".to_string())?;
+
+            emit_log(
+                app,
+                job_id,
+                "stdout",
+                format!("Checking latest GitHub Release for {slug}..."),
+            );
+
+            let client = reqwest::Client::builder()
+                .user_agent("Hand-Compiled/0.1")
+                .timeout(std::time::Duration::from_secs(120))
+                .build()
+                .map_err(|e| format!("HTTP client error: {e}"))?;
+
+            let api_url = format!("https://api.github.com/repos/{slug}/releases/latest");
+            let release: GithubRelease = client
+                .get(&api_url)
+                .header("Accept", "application/vnd.github+json")
+                .send()
+                .await
+                .map_err(|e| format!("Failed to reach GitHub Releases API: {e}"))?
+                .error_for_status()
+                .map_err(|e| format!("GitHub API error for {slug}: {e}"))?
+                .json()
+                .await
+                .map_err(|e| format!("Invalid GitHub release JSON: {e}"))?;
+
+            let pairs: Vec<(String, String)> = release
+                .assets
+                .iter()
+                .map(|a| (a.name.clone(), a.browser_download_url.clone()))
+                .collect();
+            let (asset_name, download_url) = select_matching_asset(&pairs, pattern)?;
+            emit_log(
+                app,
+                job_id,
+                "stdout",
+                format!("Downloading {} ({})...", asset_name, release.tag_name),
+            );
+
+            let bytes = client
+                .get(download_url)
+                .send()
+                .await
+                .map_err(|e| format!("Failed to download {asset_name}: {e}"))?
+                .error_for_status()
+                .map_err(|e| format!("Download HTTP error: {e}"))?
+                .bytes()
+                .await
+                .map_err(|e| format!("Failed reading download stream: {e}"))?;
+
+            let archive_path = staging_dir.join(asset_name);
+            fs::write(&archive_path, &bytes)
+                .map_err(|e| format!("Failed to write {}: {e}", archive_path.display()))?;
+
+            emit_log(app, job_id, "stdout", format!("Extracting {asset_name} into staging..."));
+            extract_archive(&archive_path, &staging_dir).await?;
+
+            if spec.strategy == UpdateStrategy::GithubReleaseFlatpak {
+                let app_id = spec
+                    .flatpak_app_id
+                    .as_deref()
+                    .ok_or_else(|| "Missing flatpak_app_id in update spec.".to_string())?;
+                let bundle = find_flatpak_bundle(&staging_dir)
+                    .ok_or_else(|| "No .flatpak bundle found inside release archive.".to_string())?;
+                emit_log(
+                    app,
+                    job_id,
+                    "stdout",
+                    format!("Updating user Flatpak bundle {app_id}..."),
+                );
+                let mut flatpak_cmd = Command::new("flatpak");
+                crate::distro::sanitize_tokio_command(&mut flatpak_cmd);
+                let out = flatpak_cmd
+                    .args([
+                        "install",
+                        "--user",
+                        "-y",
+                        "--reinstall",
+                        bundle.to_string_lossy().as_ref(),
+                    ])
+                    .output()
+                    .await
+                    .map_err(|e| format!("Failed to run flatpak install: {e}"))?;
+                if !out.status.success() {
+                    return Err(format!(
+                        "flatpak update failed: {}",
+                        String::from_utf8_lossy(&out.stderr)
+                    ));
+                }
+                let mut updated = manifest.clone();
+                updated.version = release.tag_name.trim_start_matches('v').to_string();
+                Ok((updated, format!("flatpak run {app_id}")))
+            } else {
+                let hint = spec.binary_hint.as_deref().or_else(|| {
+                    target_bin.file_name().and_then(|n| n.to_str())
+                });
+                let new_bin = locate_port_binary(&staging_dir, hint).ok_or_else(|| {
+                    format!("Could not locate updated executable inside {asset_name}.")
+                })?;
+
+                emit_log(
+                    app,
+                    job_id,
+                    "stdout",
+                    format!("Replacing {} in place...", target_bin.display()),
+                );
+                replace_binary_in_place(&new_bin, &target_bin)?;
+                let companions = copy_updated_companions(
+                    &staging_dir,
+                    &install_dir,
+                    &new_bin,
+                    &target_bin,
+                    &spec.preserve_files,
+                )?;
+                if companions > 0 {
+                    emit_log(
+                        app,
+                        job_id,
+                        "stdout",
+                        format!("Synced {companions} updated companion file(s) (preserved user saves/configs)."),
+                    );
+                }
+
+                let mut updated = manifest.clone();
+                updated.version = release.tag_name.trim_start_matches('v').to_string();
+                Ok((updated, target_bin_str.clone()))
+            }
+        }
+        UpdateStrategy::BuildRecipe => {
+            let repo_url = spec
+                .repo_url
+                .as_deref()
+                .or(manifest.repo_url.as_deref())
+                .ok_or_else(|| "Missing repo_url for build_recipe update.".to_string())?;
+            let build_dir = default_data_dir().join("builds").join(&manifest.id);
+            fs::create_dir_all(&build_dir)
+                .map_err(|e| format!("Failed to create build dir: {e}"))?;
+
+            let mut script_lines = vec!["set -e".to_string()];
+            let dep_registry = load_cached_or_fallback_dependencies();
+            let dep_prelude = build_auto_install_prelude(&manifest.dependencies, &dep_registry);
+            if !dep_prelude.is_empty() {
+                script_lines.push(dep_prelude);
+            }
+            script_lines.push(format!(
+                "if [ -d '{}'/'.git' ]; then git -C '{}' pull --ff-only; else git clone --depth 1 --recurse-submodules '{}' '{}'; fi",
+                build_dir.display(),
+                build_dir.display(),
+                repo_url,
+                build_dir.display()
+            ));
+            script_lines.push(format!("cd '{}'", build_dir.display()));
+            for step in &spec.build_steps {
+                let rendered = step
+                    .replace("{output_dir}", &staging_dir.to_string_lossy())
+                    .replace("{binary_path}", &target_bin_str);
+                script_lines.push(rendered);
+            }
+
+            let plan = build_execution_plan(
+                "sh",
+                &["-c".to_string(), script_lines.join("\n")],
+                None,
+                HashMap::new(),
+                true,
+                env_info,
+                cfg,
+            );
+            emit_log(app, job_id, "system", format!("$ {}", plan.preview));
+            if plan.via_distrobox {
+                if let Some(ref container) = plan.container {
+                    crate::runner::ensure_distrobox_container_ready(app, job_id, container).await?;
+                }
+            }
+
+            let mut cmd = Command::new(&plan.program);
+            crate::distro::sanitize_tokio_command(&mut cmd);
+            let out = cmd
+                .args(&plan.args)
+                .stdin(Stdio::null())
+                .output()
+                .await
+                .map_err(|e| format!("Failed to run update build recipe: {e}"))?;
+
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                emit_log(app, job_id, "stdout", line);
+            }
+            for line in String::from_utf8_lossy(&out.stderr).lines() {
+                emit_log(app, job_id, "stderr", line);
+            }
+            if !out.status.success() {
+                return Err(format!(
+                    "Update build failed with exit code {:?}",
+                    out.status.code()
+                ));
+            }
+
+            let hint = spec.binary_hint.as_deref().or_else(|| {
+                target_bin.file_name().and_then(|n| n.to_str())
+            });
+            let new_bin = locate_port_binary(&staging_dir, hint)
+                .or_else(|| locate_port_binary(&build_dir, hint))
+                .ok_or_else(|| "Update build succeeded but no Linux executable was found.".to_string())?;
+            replace_binary_in_place(&new_bin, &target_bin)?;
+            let _ = copy_updated_companions(
+                &staging_dir,
+                &install_dir,
+                &new_bin,
+                &target_bin,
+                &spec.preserve_files,
+            )?;
+
+            let mut updated = manifest.clone();
+            updated.version = "updated".to_string();
+            Ok((updated, target_bin_str.clone()))
+        }
+        UpdateStrategy::RecompilerCommand => {
+            let cmd_prog = spec
+                .command
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| "Missing command in recompiler_command update spec.".to_string())?;
+            let work_dir = spec
+                .working_dir
+                .as_deref()
+                .map(|w| shellexpand::tilde(w).into_owned());
+
+            let mut script_lines = vec!["set -e".to_string()];
+            if let Some(ref wd) = work_dir {
+                script_lines.push(format!(
+                    "if [ -d '{wd}/.git' ]; then git -C '{wd}' pull --ff-only || true; fi"
+                ));
+                script_lines.push(format!("cd '{wd}'"));
+            }
+
+            let mut cmd_parts = vec![crate::nsp::shell_single_quote(cmd_prog)];
+            for arg in &spec.args_template {
+                let replaced = arg
+                    .replace("{binary_path}", &target_bin_str)
+                    .replace("{output_dir}", &staging_dir.to_string_lossy())
+                    .replace("{install_dir}", &install_dir.to_string_lossy())
+                    .replace("{working_dir}", work_dir.as_deref().unwrap_or(""));
+                if replaced.contains('{') && replaced.contains('}') {
+                    continue;
+                }
+                cmd_parts.push(crate::nsp::shell_single_quote(&replaced));
+            }
+            script_lines.push(cmd_parts.join(" "));
+
+            let plan = build_execution_plan(
+                "sh",
+                &["-c".to_string(), script_lines.join("\n")],
+                work_dir.as_deref(),
+                HashMap::new(),
+                true,
+                env_info,
+                cfg,
+            );
+            emit_log(app, job_id, "system", format!("$ {}", plan.preview));
+            if plan.via_distrobox {
+                if let Some(ref container) = plan.container {
+                    crate::runner::ensure_distrobox_container_ready(app, job_id, container).await?;
+                }
+            }
+
+            let mut cmd = Command::new(&plan.program);
+            crate::distro::sanitize_tokio_command(&mut cmd);
+            let out = cmd
+                .args(&plan.args)
+                .stdin(Stdio::null())
+                .output()
+                .await
+                .map_err(|e| format!("Failed to run recompiler update command: {e}"))?;
+
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                emit_log(app, job_id, "stdout", line);
+            }
+            for line in String::from_utf8_lossy(&out.stderr).lines() {
+                emit_log(app, job_id, "stderr", line);
+            }
+            if !out.status.success() {
+                return Err(format!(
+                    "Recompiler update failed with exit code {:?}",
+                    out.status.code()
+                ));
+            }
+
+            let hint = spec.binary_hint.as_deref().or_else(|| {
+                target_bin.file_name().and_then(|n| n.to_str())
+            });
+            if let Some(new_bin) = locate_port_binary(&staging_dir, hint) {
+                replace_binary_in_place(&new_bin, &target_bin)?;
+                let _ = copy_updated_companions(
+                    &staging_dir,
+                    &install_dir,
+                    &new_bin,
+                    &target_bin,
+                    &spec.preserve_files,
+                )?;
+            }
+
+            Ok((manifest.clone(), target_bin_str.clone()))
+        }
+    };
+
+    let _ = fs::remove_dir_all(&staging_dir);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1850,5 +2460,35 @@ mod tests {
             url,
             "https://github.com/Revivedx/SavageWindRecomp/releases/download/v0.7.3-beta.1/Savage_Wind-0.7.3-beta.1-x86_64.AppImage"
         );
+    }
+
+    #[test]
+    fn preserves_user_files_and_replaces_binary_in_place() {
+        let preserve = vec![
+            "saves/".to_string(),
+            "*.ini".to_string(),
+            "recomplauncher.json".to_string(),
+        ];
+        assert!(should_preserve_file(Path::new("saves/slot1.bin"), &preserve));
+        assert!(should_preserve_file(Path::new("settings.ini"), &preserve));
+        assert!(should_preserve_file(Path::new("recomplauncher.json"), &preserve));
+        assert!(!should_preserve_file(Path::new("BanjoRecompiled"), &preserve));
+        assert!(!should_preserve_file(Path::new("assets/shaders.bin"), &preserve));
+
+        let dir = tempdir().unwrap();
+        let target = dir.path().join("BanjoRecompiled");
+        let new_bin = dir.path().join("staging/BanjoRecompiled");
+        fs::create_dir_all(new_bin.parent().unwrap()).unwrap();
+        fs::write(&target, b"old-elf").unwrap();
+        fs::write(&new_bin, b"new-elf-v2").unwrap();
+
+        replace_binary_in_place(&new_bin, &target).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new-elf-v2");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&target).unwrap().permissions().mode();
+            assert_ne!(mode & 0o111, 0);
+        }
     }
 }

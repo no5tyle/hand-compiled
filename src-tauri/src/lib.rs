@@ -36,7 +36,7 @@ use crate::manifest::{
     RecompManifest,
 };
 use crate::nsp::detect_switch_prod_keys;
-use crate::ports::install_game_port;
+use crate::ports::{install_game_port, update_installed_recomp};
 use crate::runner::{
     launch_standalone_game, start_recompiler_job, CompiledTargetMetadata, JobManager,
 };
@@ -265,6 +265,22 @@ async fn install_port_recipe(
         cfg,
     )
     .await
+}
+
+#[tauri::command]
+async fn update_recomp_entry(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    manifest_id: String,
+) -> Result<String, String> {
+    let cfg = state.config.lock().await.clone();
+    let library = load_library(&cfg.library_dirs);
+    let manifest = library
+        .into_iter()
+        .find(|m| m.id == manifest_id)
+        .ok_or_else(|| format!("Installed recomp '{manifest_id}' not found in library."))?;
+    let env_info = detect_environment(&cfg.distrobox_container);
+    update_installed_recomp(app, manifest, env_info, cfg).await
 }
 
 #[tauri::command]
@@ -586,6 +602,7 @@ pub fn run() {
             diagnose_build_logs,
             export_job_log,
             install_port_recipe,
+            update_recomp_entry,
             get_tool_statuses,
             install_recompiler_tool,
             import_manifest_file,

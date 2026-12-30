@@ -622,6 +622,29 @@
           "install_dir": "~/.local/share/hand-compiled/tools/switch2recomp",
           "check_binary": "switchrecomp.py",
           "post_install_commands": []
+        },
+        "update": {
+          "strategy": "recompiler_command",
+          "repo_url": "https://github.com/SwitchRECOMP-Dev/Switch2RECOMP",
+          "command": "python3",
+          "args_template": [
+            "switchrecomp.py",
+            "{exefs_romfs_dir}",
+            "-o",
+            "{output_dir}",
+            "{extra_args}"
+          ],
+          "working_dir": "~/.local/share/hand-compiled/tools/switch2recomp",
+          "replace_in_place": true,
+          "preserve_files": [
+            "saves/",
+            "*.ini",
+            "*.cfg",
+            "*.toml",
+            "*.json",
+            "exefs/",
+            "romfs/"
+          ]
         }
       }
     },
@@ -704,6 +727,28 @@
           "install_dir": "~/.local/share/hand-compiled/tools/psprecomp",
           "check_binary": "build/psprecomp",
           "post_install_commands": []
+        },
+        "update": {
+          "strategy": "recompiler_command",
+          "repo_url": "https://github.com/sp00nznet/psprecomp",
+          "command": "./psprecomp",
+          "args_template": [
+            "{psp_binary}",
+            "-o",
+            "{output_dir}",
+            "{extra_args}"
+          ],
+          "working_dir": "~/.local/share/hand-compiled/tools/psprecomp/build",
+          "replace_in_place": true,
+          "preserve_files": [
+            "saves/",
+            "*.ini",
+            "*.cfg",
+            "*.toml",
+            "*.json",
+            "exefs/",
+            "romfs/"
+          ]
         }
       }
     },
@@ -786,6 +831,28 @@
           "install_dir": "~/.local/share/hand-compiled/tools/psxrecomp",
           "check_binary": "build/psxrecomp",
           "post_install_commands": []
+        },
+        "update": {
+          "strategy": "recompiler_command",
+          "repo_url": "https://github.com/RetroPortingToolKit/psxrecomp",
+          "command": "./psxrecomp",
+          "args_template": [
+            "{psx_image}",
+            "-o",
+            "{output_dir}",
+            "{extra_args}"
+          ],
+          "working_dir": "~/.local/share/hand-compiled/tools/psxrecomp/build",
+          "replace_in_place": true,
+          "preserve_files": [
+            "saves/",
+            "*.ini",
+            "*.cfg",
+            "*.toml",
+            "*.json",
+            "exefs/",
+            "romfs/"
+          ]
         }
       }
     },
@@ -857,6 +924,26 @@
           "install_dir": "~/.local/share/hand-compiled/tools/ps2recomp",
           "check_binary": "build/ps2recomp",
           "post_install_commands": []
+        },
+        "update": {
+          "strategy": "recompiler_command",
+          "repo_url": "https://github.com/ran-j/PS2Recomp",
+          "command": "./ps2recomp",
+          "args_template": [
+            "{config_toml}",
+            "{extra_args}"
+          ],
+          "working_dir": "~/.local/share/hand-compiled/tools/ps2recomp/build",
+          "replace_in_place": true,
+          "preserve_files": [
+            "saves/",
+            "*.ini",
+            "*.cfg",
+            "*.toml",
+            "*.json",
+            "exefs/",
+            "romfs/"
+          ]
         }
       }
     },
@@ -940,6 +1027,28 @@
           "install_dir": "~/.local/share/hand-compiled/tools/ps3recomp",
           "check_binary": "build/ps3recomp",
           "post_install_commands": []
+        },
+        "update": {
+          "strategy": "recompiler_command",
+          "repo_url": "https://github.com/sp00nznet/ps3recomp",
+          "command": "./ps3recomp",
+          "args_template": [
+            "{eboot_elf}",
+            "-o",
+            "{output_dir}",
+            "{extra_args}"
+          ],
+          "working_dir": "~/.local/share/hand-compiled/tools/ps3recomp/build",
+          "replace_in_place": true,
+          "preserve_files": [
+            "saves/",
+            "*.ini",
+            "*.cfg",
+            "*.toml",
+            "*.json",
+            "exefs/",
+            "romfs/"
+          ]
         }
       }
     },
@@ -1022,6 +1131,28 @@
           "install_dir": "~/.local/share/hand-compiled/tools/ps4recomp",
           "check_binary": "build/ps4recomp",
           "post_install_commands": []
+        },
+        "update": {
+          "strategy": "recompiler_command",
+          "repo_url": "https://github.com/wie-project/PS4Recomp",
+          "command": "./ps4recomp",
+          "args_template": [
+            "{eboot_bin}",
+            "-o",
+            "{output_dir}",
+            "{extra_args}"
+          ],
+          "working_dir": "~/.local/share/hand-compiled/tools/ps4recomp/build",
+          "replace_in_place": true,
+          "preserve_files": [
+            "saves/",
+            "*.ini",
+            "*.cfg",
+            "*.toml",
+            "*.json",
+            "exefs/",
+            "romfs/"
+          ]
         }
       }
     },
@@ -1093,6 +1224,26 @@
           "install_dir": "~/.local/share/hand-compiled/tools/n64recomp",
           "check_binary": "build/N64Recomp",
           "post_install_commands": []
+        },
+        "update": {
+          "strategy": "recompiler_command",
+          "repo_url": "https://github.com/N64Recomp/N64Recomp",
+          "command": "./N64Recomp",
+          "args_template": [
+            "{recomp_toml}",
+            "{extra_args}"
+          ],
+          "working_dir": "~/.local/share/hand-compiled/tools/n64recomp/build",
+          "replace_in_place": true,
+          "preserve_files": [
+            "saves/",
+            "*.ini",
+            "*.cfg",
+            "*.toml",
+            "*.json",
+            "exefs/",
+            "romfs/"
+          ]
         }
       }
     },
@@ -1174,6 +1325,28 @@
           "install_dir": "~/.local/share/hand-compiled/tools/gekko-recomp",
           "check_binary": "target/release/gekko-recomp",
           "post_install_commands": []
+        },
+        "update": {
+          "strategy": "recompiler_command",
+          "repo_url": "https://github.com/Producdevity/gekko-recomp",
+          "command": "./gekko-recomp",
+          "args_template": [
+            "{dol_or_iso}",
+            "-o",
+            "{output_dir}",
+            "{extra_args}"
+          ],
+          "working_dir": "~/.local/share/hand-compiled/tools/gekko-recomp/target/release",
+          "replace_in_place": true,
+          "preserve_files": [
+            "saves/",
+            "*.ini",
+            "*.cfg",
+            "*.toml",
+            "*.json",
+            "exefs/",
+            "romfs/"
+          ]
         }
       }
     },
@@ -1257,6 +1430,27 @@
           "install_dir": "~/.local/share/hand-compiled/tools/xenon-recomp-cli",
           "check_binary": "build/XenonRecomp",
           "post_install_commands": []
+        },
+        "update": {
+          "strategy": "recompiler_command",
+          "repo_url": "https://github.com/hedge-dev/XenonRecomp",
+          "command": "./XenonRecomp",
+          "args_template": [
+            "{toml_config}",
+            "{ppc_context_header}",
+            "{extra_args}"
+          ],
+          "working_dir": "~/.local/share/hand-compiled/tools/xenon-recomp-cli/build",
+          "replace_in_place": true,
+          "preserve_files": [
+            "saves/",
+            "*.ini",
+            "*.cfg",
+            "*.toml",
+            "*.json",
+            "exefs/",
+            "romfs/"
+          ]
         }
       }
     }
@@ -1378,6 +1572,26 @@
           "mkdir -p '{output_dir}' && cp recomp/build/smm2/smm2recomp '{output_dir}/smm2recomp' && cp recomp/build/smm2/smm2game.so '{output_dir}/smm2game.so'"
         ],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "build_recipe",
+        "binary_hint": "smm2recomp",
+        "build_steps": [
+          "make -C recomp venv",
+          "GAME_DUMP='{file:game_dump}'; BASE_ROMFS=$( [ -d \"$GAME_DUMP/base-romfs\" ] && echo \"$GAME_DUMP/base-romfs\" || echo \"$GAME_DUMP/smm2-romfs\" ); UPD_EXEFS=$( [ -d \"$GAME_DUMP/update-exefs\" ] && echo \"$GAME_DUMP/update-exefs\" || echo \"$GAME_DUMP/smm2-v303-exefs\" ); UPD_ROMFS=$( [ -d \"$GAME_DUMP/update-romfs\" ] && echo \"$GAME_DUMP/update-romfs\" || echo \"$GAME_DUMP/smm2-v303-romfs\" ); make -C recomp smm2 DUMP_BASE_ROMFS=\"$BASE_ROMFS\" DUMP_UPDATE_EXEFS=\"$UPD_EXEFS\" DUMP_UPDATE_ROMFS=\"$UPD_ROMFS\"",
+          "if [ -n '{file:prod_keys}' ] && [ -n '{file:switch_firmware}' ]; then recomp/tools/venv/bin/python recomp/games/smm2/sysdata.py --firmware '{file:switch_firmware}' --keys '{file:prod_keys}' --data recomp/private/smm2; fi",
+          "mkdir -p '{output_dir}' && cp recomp/build/smm2/smm2recomp '{output_dir}/smm2recomp' && cp recomp/build/smm2/smm2game.so '{output_dir}/smm2game.so'"
+        ],
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -1434,6 +1648,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "linux-x86_64\\.appimage$",
+        "binary_hint": null,
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -1494,6 +1723,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "Linux_Release\\.tar\\.gz$",
+        "binary_hint": "REDRIVER2",
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -1547,6 +1791,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "Severed_Chains_Linux\\.tar\\.gz$",
+        "binary_hint": "SeveredChains",
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -1599,6 +1858,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "Linux\\.zip$",
+        "binary_hint": "TRX",
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -1656,6 +1930,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "amd64\\.AppImage$",
+        "binary_hint": null,
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -1718,6 +2007,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "Linux\\.zip$",
+        "binary_hint": "2ship.appimage",
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -1779,6 +2083,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "Linux-X64\\.tar\\.gz$",
+        "binary_hint": "BanjoRecompiled",
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -1840,6 +2159,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "Linux-x64\\.AppImage$",
+        "binary_hint": null,
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -1901,6 +2235,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "Linux\\.zip$",
+        "binary_hint": "Ghostship",
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -1962,6 +2311,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "Linux-X64-Release\\.zip$",
+        "binary_hint": "Goemon64Recompiled",
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -2023,6 +2387,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "Linux-X64-Release\\.zip$",
+        "binary_hint": "MarioKart64Recompiled",
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -2084,6 +2463,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "x86_64-linux\\.tar\\.gz$",
+        "binary_hint": "pd.x86_64",
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -2145,6 +2539,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "\\.appimage$",
+        "binary_hint": "soh.appimage",
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -2206,6 +2615,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "sm64coopdx_Linux\\.zip$",
+        "binary_hint": "sm64coopdx",
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -2267,6 +2691,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "linux\\.zip$",
+        "binary_hint": "Spaghettify",
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -2328,6 +2767,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "Linux-X64-Release\\.zip$",
+        "binary_hint": "Starfox64Recompiled",
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -2390,6 +2844,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "Linux\\.zip$",
+        "binary_hint": "Starship.appimage",
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -2451,6 +2920,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "Linux-X64\\.zip$",
+        "binary_hint": "Zelda64Recompiled",
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -2504,6 +2988,15 @@
         "flatpak_app_id": "io.github.hedge_dev.unleashedrecomp",
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release_flatpak",
+        "asset_pattern": "Flatpak\\.zip$",
+        "flatpak_app_id": "io.github.hedge_dev.unleashedrecomp",
+        "replace_in_place": true,
+        "preserve_files": [
+          "recomplauncher.json"
+        ]
       }
     },
     {
@@ -2564,6 +3057,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "sonic3air_game\\.tar\\.gz$",
+        "binary_hint": "sonic3air_linux",
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     },
     {
@@ -2620,6 +3128,21 @@
         "flatpak_app_id": null,
         "build_steps": [],
         "launch_args": []
+      },
+      "update": {
+        "strategy": "github_release",
+        "asset_pattern": "mania-linux\\.zip$",
+        "binary_hint": "RSDKv5",
+        "replace_in_place": true,
+        "preserve_files": [
+          "saves/",
+          "*.ini",
+          "*.cfg",
+          "*.toml",
+          "*.json",
+          "mods/",
+          "textures/"
+        ]
       }
     }
   ]

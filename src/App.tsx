@@ -460,6 +460,19 @@ export default function App() {
     [notify]
   );
 
+  const handleUpdateInstalledRecomp = useCallback(
+    async (game: RecompManifest) => {
+      try {
+        await api.updateInstalledRecomp(game.id);
+        setActiveTab("console");
+        notify(`Updating ${game.name} in place...`, "info");
+      } catch (err) {
+        notify(String(err), "error");
+      }
+    },
+    [notify]
+  );
+
   const handleUpdateToolTarget = useCallback(
     (toolId: string, target: CompiledTargetMetadata | null) => {
       setSelectedTargetByTool((prev) => {
@@ -1034,6 +1047,7 @@ export default function App() {
             showAdvanced={Boolean(config?.show_advanced_settings)}
             fetchingArtworkId={fetchingArtworkId}
             onLaunch={handleLaunchGame}
+            onUpdateRecomp={handleUpdateInstalledRecomp}
             onInjectSteam={(game) => injectManifestToSteam(game)}
             onFetchArtwork={handleFetchArtwork}
             onImportManifest={handleImportManifest}
