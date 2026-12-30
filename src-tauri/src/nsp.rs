@@ -215,6 +215,34 @@ pub fn build_nsp_extract_and_recomp_script(
     lines.join("\n")
 }
 
+/// Builds a standalone POSIX shell script (no `exec`) that extracts a Switch base `.nsp`
+/// (and optional update `.nsp` merged via `--basenca`) into `<extracted_dir>/{exefs,romfs,control}`
+/// for Switch `github_release` ports such as **Savage Wind** that require pre-extracted folders.
+pub fn build_switch_extracted_dir_script(
+    base_nsp: &str,
+    update_nsp: Option<&str>,
+    prod_keys: &str,
+    extracted_dir: &Path,
+) -> String {
+    let raw = build_nsp_extract_and_recomp_script(
+        base_nsp,
+        update_nsp,
+        prod_keys,
+        extracted_dir,
+        "true",
+        &[],
+        base_nsp,
+    );
+    let mut lines: Vec<String> = raw.lines().map(ToString::to_string).collect();
+    if let Some(last) = lines.last_mut() {
+        if last.starts_with("exec ") {
+            *last = "echo \"[Hand Compiled] Ready! Select $EXTRACTED_DIR in the port's setup screen.\""
+                .to_string();
+        }
+    }
+    lines.join("\n")
+}
+
 /// Builds a POSIX shell snippet (without `exec`) that extracts a Switch base `.nsp`
 /// (and optional update `.nsp`) into `<extracted_dir>/{base-romfs,update-exefs,update-romfs}`
 /// for Switch `build_recipe` ports such as `smm2recomp`.
@@ -419,6 +447,21 @@ mod tests {
 
         let found = detect_switch_prod_keys(dir.path().to_str().unwrap());
         assert_eq!(found.as_deref(), Some(prod_keys.to_str().unwrap()));
+    }
+
+    #[test]
+    fn builds_switch_extracted_dir_script_without_exec() {
+        let dir = PathBuf::from("/tmp/hc/extracted/savagewind");
+        let script = build_switch_extracted_dir_script(
+            "/roms/switch/botw.nsp",
+            Some("/roms/switch/botw-1.9.0.nsp"),
+            "/keys/prod.keys",
+            &dir,
+        );
+        assert!(script.contains("--basenca"));
+        assert!(script.contains("exefs/main"));
+        assert!(!script.contains("\nexec "));
+        assert!(script.contains("Ready! Select $EXTRACTED_DIR"));
     }
 
     #[test]
