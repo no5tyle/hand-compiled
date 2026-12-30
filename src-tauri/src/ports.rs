@@ -68,6 +68,98 @@ fn pick_preferred_release<'a>(
         .ok_or_else(|| format!("No GitHub release contained an asset matching '{pattern}'."))
 }
 
+fn parse_release_tags_from_html(html: &str, slug: &str) -> Vec<String> {
+    let prefix = format!("/{slug}/releases/tag/");
+    let mut tags = Vec::new();
+    let mut rest = html;
+    while let Some(idx) = rest.find(&prefix) {
+        let after = &rest[idx + prefix.len()..];
+        let end = after
+            .find(|c: char| matches!(c, '"' | '\'' | '?' | '#' | '<' | '>' | ' '))
+            .unwrap_or(after.len());
+        let tag = &after[..end];
+        if !tag.is_empty() && !tags.iter().any(|t: &String| t == tag) {
+            tags.push(tag.to_string());
+        }
+        rest = &after[end..];
+    }
+    tags
+}
+
+fn parse_release_assets_from_html(html: &str, slug: &str, tag: &str) -> Vec<GithubAsset> {
+    let prefix = format!("/{slug}/releases/download/{tag}/");
+    let mut assets = Vec::new();
+    let mut rest = html;
+    while let Some(idx) = rest.find(&prefix) {
+        let after = &rest[idx + prefix.len()..];
+        let end = after
+            .find(|c: char| matches!(c, '"' | '\'' | '?' | '#' | '<' | '>' | ' '))
+            .unwrap_or(after.len());
+        let name = &after[..end];
+        if !name.is_empty() && !assets.iter().any(|a: &GithubAsset| a.name == name) {
+            assets.push(GithubAsset {
+                name: name.to_string(),
+                browser_download_url: format!("https://github.com{prefix}{name}"),
+                size: 0,
+            });
+        }
+        rest = &after[end..];
+    }
+    assets
+}
+
+async fn fetch_preferred_release_via_html(
+    client: &reqwest::Client,
+    slug: &str,
+    pattern: &str,
+) -> Result<GithubRelease, String> {
+    let html = client
+        .get(format!("https://github.com/{slug}/releases"))
+        .send()
+        .await
+        .map_err(|e| format!("GitHub HTML releases fallback failed: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("GitHub HTML releases fallback error: {e}"))?
+        .text()
+        .await
+        .map_err(|e| format!("Failed to read GitHub releases HTML: {e}"))?;
+
+    let tags = parse_release_tags_from_html(&html, slug);
+    let mut releases = Vec::new();
+    for tag in tags.into_iter().take(10) {
+        let assets_resp = client
+            .get(format!(
+                "https://github.com/{slug}/releases/expanded_assets/{tag}"
+            ))
+            .send()
+            .await;
+        let Ok(resp) = assets_resp else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(assets_html) = resp.text().await else {
+            continue;
+        };
+        let assets = parse_release_assets_from_html(&assets_html, slug, &tag);
+        if !assets.is_empty() {
+            releases.push(GithubRelease {
+                tag_name: tag,
+                draft: false,
+                prerelease: false,
+                assets,
+            });
+        }
+    }
+
+    let chosen_tag = pick_preferred_release(&releases, pattern)?.tag_name.clone();
+    releases
+        .into_iter()
+        .find(|r| r.tag_name == chosen_tag)
+        .ok_or_else(|| format!("No GitHub release contained an asset matching '{pattern}'."))
+}
+
 async fn fetch_preferred_release(
     client: &reqwest::Client,
     slug: &str,
@@ -92,17 +184,31 @@ async fn fetch_preferred_release(
         if select_matching_asset(&pairs, pattern).is_ok() {
             return Ok(release);
         }
+    } else if matches!(
+        latest_resp.status(),
+        reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::TOO_MANY_REQUESTS
+    ) {
+        return fetch_preferred_release_via_html(client, slug, pattern).await;
     } else if latest_resp.status() != reqwest::StatusCode::NOT_FOUND {
         return Err(format!("GitHub API error: {}", latest_resp.status()));
     }
 
-    let releases: Vec<GithubRelease> = client
+    let list_resp = client
         .get(format!(
             "https://api.github.com/repos/{slug}/releases?per_page=10"
         ))
         .send()
         .await
-        .map_err(|e| format!("GitHub API releases fallback failed: {e}"))?
+        .map_err(|e| format!("GitHub API releases fallback failed: {e}"))?;
+
+    if matches!(
+        list_resp.status(),
+        reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::TOO_MANY_REQUESTS
+    ) {
+        return fetch_preferred_release_via_html(client, slug, pattern).await;
+    }
+
+    let releases: Vec<GithubRelease> = list_resp
         .error_for_status()
         .map_err(|e| format!("GitHub API releases fallback error: {e}"))?
         .json()
@@ -1451,5 +1557,38 @@ mod tests {
             "Xbox",
             Path::new("/roms/xbox/halo.iso")
         ));
+    }
+
+    #[test]
+    fn parses_github_html_release_tags_and_assets() {
+        let releases_html = r#"
+            <a href="/Revivedx/SavageWindRecomp/releases/tag/nightly">nightly</a>
+            <a href="/Revivedx/SavageWindRecomp/releases/tag/v0.7.3-beta.1">v0.7.3-beta.1</a>
+            <a href="/Revivedx/SavageWindRecomp/releases/tag/v0.7.3-beta.1">dup</a>
+            <a href="/Revivedx/SavageWindRecomp/releases/tag/v0.7.2-beta.1">v0.7.2-beta.1</a>
+        "#;
+        let tags = parse_release_tags_from_html(releases_html, "Revivedx/SavageWindRecomp");
+        assert_eq!(tags, vec!["nightly", "v0.7.3-beta.1", "v0.7.2-beta.1"]);
+
+        let assets_html = r#"
+            <a href="/Revivedx/SavageWindRecomp/releases/download/v0.7.3-beta.1/Savage_Wind-0.7.3-beta.1-aarch64.AppImage">arm</a>
+            <a href="/Revivedx/SavageWindRecomp/releases/download/v0.7.3-beta.1/Savage_Wind-0.7.3-beta.1-x86_64.AppImage">x64</a>
+            <a href="/Revivedx/SavageWindRecomp/releases/download/v0.7.3-beta.1/Savage_Wind-0.7.3-beta.1-x86_64.AppImage.sig">sig</a>
+        "#;
+        let assets = parse_release_assets_from_html(
+            assets_html,
+            "Revivedx/SavageWindRecomp",
+            "v0.7.3-beta.1",
+        );
+        let pairs: Vec<(String, String)> = assets
+            .iter()
+            .map(|a| (a.name.clone(), a.browser_download_url.clone()))
+            .collect();
+        let (name, url) = select_matching_asset(&pairs, r"x86_64\.AppImage$").unwrap();
+        assert_eq!(name, "Savage_Wind-0.7.3-beta.1-x86_64.AppImage");
+        assert_eq!(
+            url,
+            "https://github.com/Revivedx/SavageWindRecomp/releases/download/v0.7.3-beta.1/Savage_Wind-0.7.3-beta.1-x86_64.AppImage"
+        );
     }
 }
