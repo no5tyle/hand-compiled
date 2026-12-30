@@ -246,9 +246,20 @@ pub fn build_nsp_extract_and_recomp_script(
             "fi".to_string(),
             "UPDATE_CTRL=\"$(find_nca_by_type \"$WORK_UPDATE\" Control)\"".to_string(),
             "if [ -n \"$UPDATE_CTRL\" ] && [ -f \"$UPDATE_CTRL\" ]; then CTRL_NCA=\"$UPDATE_CTRL\"; fi".to_string(),
+            "BASE_TK=\"$(find_titlekey \"$WORK_BASE\" \"$BASE_PROG\" \"$KEYS\")\"".to_string(),
             "UPDATE_TK=\"$(find_titlekey \"$WORK_UPDATE\" \"$UPDATE_PROG\" \"$KEYS\")\"".to_string(),
             "echo \"[Hand Compiled] Extracting merged base + update ExeFS and RomFS...\"".to_string(),
-            "if [ -n \"$UPDATE_TK\" ]; then".to_string(),
+            "if [ -n \"$BASE_TK\" ]; then".to_string(),
+            "  echo \"[Hand Compiled] Found base titlekey; extracting base RomFS separately so both layers decrypt cleanly...\"".to_string(),
+            "  \"$HACTOOL\" -k \"$KEYS\" --titlekey=\"$BASE_TK\" --romfs=\"$WORK_BASE/base_romfs.bin\" \"$BASE_PROG\" >/dev/null".to_string(),
+            "  rm -f \"$BASE_PROG\"".to_string(),
+            "  if [ -n \"$UPDATE_TK\" ]; then".to_string(),
+            "    echo \"[Hand Compiled] Found update titlekey in NSP ticket / title.keys.\"".to_string(),
+            "    \"$HACTOOL\" -k \"$KEYS\" --titlekey=\"$UPDATE_TK\" --baseromfs=\"$WORK_BASE/base_romfs.bin\" --exefsdir=\"$EXTRACTED_DIR/exefs\" --romfsdir=\"$EXTRACTED_DIR/romfs\" \"$UPDATE_PROG\" >/dev/null".to_string(),
+            "  else".to_string(),
+            "    \"$HACTOOL\" -k \"$KEYS\" --baseromfs=\"$WORK_BASE/base_romfs.bin\" --exefsdir=\"$EXTRACTED_DIR/exefs\" --romfsdir=\"$EXTRACTED_DIR/romfs\" \"$UPDATE_PROG\" >/dev/null".to_string(),
+            "  fi".to_string(),
+            "elif [ -n \"$UPDATE_TK\" ]; then".to_string(),
             "  echo \"[Hand Compiled] Found titlekey in NSP ticket / title.keys.\"".to_string(),
             "  \"$HACTOOL\" -k \"$KEYS\" --titlekey=\"$UPDATE_TK\" --basenca=\"$BASE_PROG\" --exefsdir=\"$EXTRACTED_DIR/exefs\" --romfsdir=\"$EXTRACTED_DIR/romfs\" \"$UPDATE_PROG\" >/dev/null".to_string(),
             "else".to_string(),
@@ -535,6 +546,7 @@ mod tests {
             "/keys/prod.keys",
             &dir,
         );
+        assert!(script.contains("--baseromfs=\"$WORK_BASE/base_romfs.bin\""));
         assert!(script.contains("--basenca"));
         assert!(script.contains("exefs/main"));
         assert!(!script.contains("\nexec "));

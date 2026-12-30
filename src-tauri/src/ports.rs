@@ -1324,6 +1324,19 @@ async fn run_port_install_pipeline(
                         ));
                     }
                     prepare_succeeded = true;
+                    // If we extracted a temporary NSP staging folder just to feed --prepare,
+                    // remove it now that the port copied/compiled its own game files.
+                    let staging_dir = default_data_dir().join("extracted").join(&recipe.id);
+                    if nsp_dump_key.is_some() && staging_dir.exists() {
+                        if fs::remove_dir_all(&staging_dir).is_ok() {
+                            emit_log(
+                                app,
+                                job_id,
+                                "stdout",
+                                format!("Cleaned up temporary extraction staging at {}.", staging_dir.display()),
+                            );
+                        }
+                    }
                     emit_log(
                         app,
                         job_id,
