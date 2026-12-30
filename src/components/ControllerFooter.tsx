@@ -9,6 +9,7 @@ interface ControllerFooterProps {
   hasActiveJob: boolean;
   isCompact?: boolean;
   portsShowDetail?: boolean;
+  settingsPane?: "nav" | "content";
 }
 
 function Hint({ keys, label }: { keys: string; label: string }) {
@@ -28,6 +29,7 @@ export const ControllerFooter: React.FC<ControllerFooterProps> = ({
   hasActiveJob,
   isCompact = false,
   portsShowDetail = false,
+  settingsPane = "nav",
 }) => {
   return (
     <footer className="flex h-10 shrink-0 items-center justify-between gap-3 border-t border-neutral-200 bg-white px-3 sm:px-5 dark:border-neutral-800 dark:bg-[#14161a]">
@@ -80,7 +82,15 @@ export const ControllerFooter: React.FC<ControllerFooterProps> = ({
         {activeTab === "console" && (
           <Hint keys="X" label={hasActiveJob ? "Cancel" : "Add to Steam"} />
         )}
-        {activeTab === "settings" && <Hint keys="A" label="Select" />}
+        {activeTab === "settings" &&
+          (settingsPane === "content" ? (
+            <>
+              <Hint keys="A" label="Select" />
+              <Hint keys="← / B" label="Menu" />
+            </>
+          ) : (
+            <Hint keys="→ / A" label="Open section" />
+          ))}
       </div>
     </footer>
   );
