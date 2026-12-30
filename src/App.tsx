@@ -89,6 +89,8 @@ export default function App() {
       : false
   );
   const portsDetailRef = React.useRef<HTMLDivElement | null>(null);
+  const [settingsPane, setSettingsPane] = useState<"nav" | "content">("nav");
+  const settingsContentRef = React.useRef<HTMLDivElement | null>(null);
 
   const [toolInputs, setToolInputs] = useState<
     Record<string, Record<string, string>>
@@ -263,6 +265,9 @@ export default function App() {
   useEffect(() => {
     if (activeTab === "recompilers" && cliRecompilers.length === 0) {
       setActiveTab("ports");
+    }
+    if (activeTab !== "settings") {
+      setSettingsPane("nav");
     }
   }, [activeTab, cliRecompilers.length]);
   const filteredRecompilers = useMemo(
@@ -1023,6 +1028,69 @@ export default function App() {
           setActiveTab("library");
         }
       } else if (activeTab === "settings") {
+        const panel = settingsContentRef.current;
+        const getFocusables = () =>
+          panel
+            ? Array.from(
+                panel.querySelectorAll<HTMLElement>(
+                  "button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]"
+                )
+              ).filter((el) => el.offsetParent !== null)
+            : [];
+
+        const clearContentFocus = () => {
+          panel
+            ?.querySelectorAll(".bp-focus")
+            .forEach((el) => el.classList.remove("bp-focus"));
+        };
+
+        const focusContentItem = (el: HTMLElement) => {
+          clearContentFocus();
+          el.classList.add("bp-focus");
+          el.focus({ preventScroll: true });
+          el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        };
+
+        if (settingsPane === "content") {
+          if (action === "LEFT" || action === "BACK") {
+            clearContentFocus();
+            (document.activeElement as HTMLElement | null)?.blur?.();
+            setSettingsPane("nav");
+            return;
+          }
+          const focusables = getFocusables();
+          if (action === "DOWN" || action === "UP") {
+            if (focusables.length === 0) {
+              panel?.scrollBy({
+                top: action === "DOWN" ? 140 : -140,
+                behavior: "smooth",
+              });
+              return;
+            }
+            const activeEl = document.activeElement as HTMLElement | null;
+            const currentIdx = activeEl ? focusables.indexOf(activeEl) : -1;
+            const delta = action === "DOWN" ? 1 : -1;
+            const nextIdx =
+              currentIdx === -1
+                ? delta > 0
+                  ? 0
+                  : focusables.length - 1
+                : (currentIdx + delta + focusables.length) % focusables.length;
+            focusContentItem(focusables[nextIdx]);
+            return;
+          }
+          if (action === "CONFIRM") {
+            const activeEl = document.activeElement as HTMLElement | null;
+            if (activeEl && panel?.contains(activeEl)) {
+              activeEl.click();
+            } else if (focusables.length > 0) {
+              focusContentItem(focusables[0]);
+            }
+            return;
+          }
+          return;
+        }
+
         const sections: SettingsSection[] = config?.show_advanced_settings
           ? ["general", "steam", "system", "advanced"]
           : ["general", "steam", "system"];
@@ -1033,6 +1101,12 @@ export default function App() {
           setSettingsSection(
             sections[(idx - 1 + sections.length) % sections.length]
           );
+        } else if (action === "RIGHT" || action === "CONFIRM") {
+          setSettingsPane("content");
+          const focusables = getFocusables();
+          if (focusables.length > 0) {
+            focusContentItem(focusables[0]);
+          }
         }
       }
     },
@@ -1053,6 +1127,7 @@ export default function App() {
       lastFinished,
       config?.show_advanced_settings,
       settingsSection,
+      settingsPane,
       handleLaunchGame,
       handleInstallPort,
       handleRunRecompiler,
@@ -1067,6 +1142,10 @@ export default function App() {
     (deltaY: number) => {
       if (activeTab === "ports" && portsDetailRef.current) {
         portsDetailRef.current.scrollTop += deltaY;
+        return;
+      }
+      if (activeTab === "settings" && settingsContentRef.current) {
+        settingsContentRef.current.scrollTop += deltaY;
         return;
       }
       const candidates = Array.from(
@@ -1428,7 +1507,21 @@ export default function App() {
         {activeTab === "settings" && (
           <SettingsView
             section={settingsSection}
-            onSelectSection={setSettingsSection}
+            onSelectSection={(sec) => {
+              settingsContentRef.current
+                ?.querySelectorAll(".bp-focus")
+                .forEach((el) => el.classList.remove("bp-focus"));
+              setSettingsSection(sec);
+            }}
+            contentContainerRef={settingsContentRef}
+            contentFocused={settingsPane === "content"}
+            onFocusContent={() => setSettingsPane("content")}
+            onFocusNav={() => {
+              settingsContentRef.current
+                ?.querySelectorAll(".bp-focus")
+                .forEach((el) => el.classList.remove("bp-focus"));
+              setSettingsPane("nav");
+            }}
             env={env}
             mmap={mmap}
             config={config}
@@ -1503,6 +1596,7 @@ export default function App() {
         hasActiveJob={isRunning}
         isCompact={isCompact}
         portsShowDetail={portsShowDetail}
+        settingsPane={settingsPane}
       />
     </div>
   );
