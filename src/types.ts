@@ -199,6 +199,13 @@ export interface RecompManifest {
   manifest_path?: string | null;
 }
 
+export interface ScaffoldedEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size_bytes: number;
+}
+
 export interface ScaffoldedDirectories {
   root: string;
   roms: string;

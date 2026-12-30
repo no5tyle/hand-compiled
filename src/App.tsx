@@ -1245,6 +1245,18 @@ export default function App() {
                 notify(String(err), "error");
               }
             }}
+            onAddSelfToSteam={async () => {
+              try {
+                const selfExe = await api.getSelfAppPath();
+                await handleInjectSteam({
+                  appName: "Hand Compiled",
+                  exePath: selfExe,
+                  tags: ["Tools"],
+                });
+              } catch (err) {
+                notify(String(err), "error");
+              }
+            }}
             appVersion={appVersion}
             updateChannels={updateChannels}
             loadingChannels={loadingChannels}

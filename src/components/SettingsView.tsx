@@ -10,6 +10,7 @@ import {
   HardDrive,
   Monitor,
   Moon,
+  PlusSquare,
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
@@ -43,6 +44,7 @@ interface SettingsViewProps {
   onUpdateConfig: (next: LauncherConfig) => Promise<void>;
   onPickUserDataRoot: () => Promise<string | null>;
   onRescaffoldUserDirs: () => Promise<void>;
+  onAddSelfToSteam: () => Promise<void>;
   appVersion: string;
   updateChannels: UpdateChannelOption[];
   loadingChannels: boolean;
@@ -118,6 +120,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdateConfig,
   onPickUserDataRoot,
   onRescaffoldUserDirs,
+  onAddSelfToSteam,
   appVersion,
   updateChannels,
   loadingChannels,
@@ -762,6 +765,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <p className="pt-1 text-xs text-neutral-500 dark:text-neutral-400">
                 A backup copy (<code className="font-mono">shortcuts.vdf.bak</code>) is saved automatically before updating. Restart Steam or return to Gaming Mode after adding a title.
               </p>
+
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={onAddSelfToSteam}
+                  className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 bg-white px-3.5 py-2 text-xs font-medium text-neutral-800 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700"
+                >
+                  <PlusSquare className="h-3.5 w-3.5" />
+                  Add Hand Compiled to Steam
+                </button>
+              </div>
             </div>
 
             {/* SteamGridDB Artwork Integration */}
