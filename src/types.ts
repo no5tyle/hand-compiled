@@ -115,6 +115,44 @@ export interface LogDependencyHint {
   packages_hint?: DistroPackages | null;
 }
 
+export type ArtworkSourceProvider =
+  | "libretro_thumbnails"
+  | "gametdb"
+  | "x360db"
+  | "ps_store"
+  | "titledb"
+  | "steamgriddb";
+
+export interface ArtworkSource {
+  provider: ArtworkSourceProvider;
+  label: string;
+  index_url?: string | null;
+  base_url?: string | null;
+  image_template?: string | null;
+  search_url?: string | null;
+}
+
+export interface ArtworkSearchResult {
+  id: string;
+  title: string;
+  subtitle?: string | null;
+  cover_url: string;
+  wide_url?: string | null;
+  hero_url?: string | null;
+  logo_url?: string | null;
+  icon_url?: string | null;
+  source_label: string;
+}
+
+export interface CompiledTargetMetadata {
+  game_name?: string | null;
+  cover_art?: string | null;
+  wide_art?: string | null;
+  hero_art?: string | null;
+  logo_art?: string | null;
+  icon?: string | null;
+}
+
 export interface RecompManifest {
   schema_version: number;
   id: string;
@@ -132,6 +170,7 @@ export interface RecompManifest {
   mode: RecompMode;
   requires_mmap_min_addr_zero: boolean;
   tags: string[];
+  artwork_source?: ArtworkSource | null;
   dependencies?: EntryDependencies;
   standalone?: StandaloneConfig | null;
   recompiler?: CliRecompilerConfig | null;
@@ -221,6 +260,7 @@ export interface SteamShortcutRequest {
   start_dir?: string | null;
   icon_path?: string | null;
   cover_art_path?: string | null;
+  wide_art_path?: string | null;
   hero_art_path?: string | null;
   logo_art_path?: string | null;
   launch_options?: string | null;

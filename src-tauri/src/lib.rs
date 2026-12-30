@@ -30,11 +30,17 @@ use crate::deps::{
 use crate::distro::{detect_environment, SystemEnvironment};
 use crate::installer::{check_all_tools_status, install_or_update_tool, ToolInstallStatus};
 use crate::manifest::{
-    load_library, parse_manifest_file, save_library, upsert_manifest_in_vec, RecompManifest,
+    load_library, parse_manifest_file, save_library, upsert_manifest_in_vec, ArtworkSource,
+    RecompManifest,
 };
 use crate::ports::install_game_port;
-use crate::runner::{launch_standalone_game, start_recompiler_job, JobManager};
-use crate::steam_grid::{fetch_steamgriddb_artwork, steam_grid_dir_from_vdf, ArtworkFetchResult};
+use crate::runner::{
+    launch_standalone_game, start_recompiler_job, CompiledTargetMetadata, JobManager,
+};
+use crate::steam_grid::{
+    fetch_steamgriddb_artwork, search_artwork_source, steam_grid_dir_from_vdf, ArtworkFetchResult,
+    ArtworkSearchResult,
+};
 use crate::steam_vdf::{
     compute_steam_shortcut_appid, discover_steam_profiles, inject_shortcut_into_vdf,
     SteamInjectResult, SteamShortcutRequest, SteamUserProfile,
@@ -316,6 +322,7 @@ async fn run_recompiler(
     state: State<'_, AppState>,
     manifest_id: String,
     inputs: HashMap<String, String>,
+    target_game: Option<CompiledTargetMetadata>,
 ) -> Result<String, String> {
     let cfg = state.config.lock().await.clone();
     let library = load_library(&cfg.library_dirs);
@@ -330,6 +337,7 @@ async fn run_recompiler(
         Arc::clone(&state.jobs),
         manifest,
         inputs,
+        target_game,
         env_info,
         cfg,
     )
@@ -418,6 +426,23 @@ async fn inject_steam_shortcut(
         &resolved_request,
     )
     .map_err(|e| format!("Failed to update shortcuts.vdf: {e}"))
+}
+
+#[tauri::command]
+async fn search_recompiler_artwork(
+    state: State<'_, AppState>,
+    source: ArtworkSource,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<ArtworkSearchResult>, String> {
+    let cfg = state.config.lock().await.clone();
+    search_artwork_source(
+        &source,
+        &query,
+        limit.unwrap_or(18),
+        cfg.steamgriddb_api_key.as_deref(),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -522,6 +547,7 @@ pub fn run() {
             fix_mmap_min_addr,
             get_steam_profiles,
             inject_steam_shortcut,
+            search_recompiler_artwork,
             fetch_game_artwork,
         ])
         .run(tauri::generate_context!())

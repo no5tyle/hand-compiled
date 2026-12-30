@@ -19,6 +19,7 @@ import { ConsoleView } from "./components/ConsoleView";
 import { SettingsView } from "./components/SettingsView";
 import type {
   ActiveTab,
+  CompiledTargetMetadata,
   GamePortRecipe,
   JobFinishedEvent,
   JobLogEvent,
@@ -78,6 +79,9 @@ export default function App() {
 
   const [toolInputs, setToolInputs] = useState<
     Record<string, Record<string, string>>
+  >({});
+  const [selectedTargetByTool, setSelectedTargetByTool] = useState<
+    Record<string, CompiledTargetMetadata>
   >({});
 
   const [currentJob, setCurrentJob] = useState<JobStartedEvent | null>(null);
@@ -270,17 +274,32 @@ export default function App() {
     [notify]
   );
 
+  const handleUpdateToolTarget = useCallback(
+    (toolId: string, target: CompiledTargetMetadata | null) => {
+      setSelectedTargetByTool((prev) => {
+        if (!target) {
+          const next = { ...prev };
+          delete next[toolId];
+          return next;
+        }
+        return { ...prev, [toolId]: target };
+      });
+    },
+    []
+  );
+
   const handleRunRecompiler = useCallback(
     async (tool: RecompManifest) => {
       const values = toolInputs[tool.id] || {};
+      const target = selectedTargetByTool[tool.id] || null;
       try {
-        await api.runRecompiler(tool.id, values);
+        await api.runRecompiler(tool.id, values, target);
         setActiveTab("console");
       } catch (err) {
         notify(String(err), "error");
       }
     },
-    [toolInputs, notify]
+    [toolInputs, selectedTargetByTool, notify]
   );
 
   const handleInstallTool = useCallback(
@@ -395,6 +414,7 @@ export default function App() {
       startDir?: string | null;
       iconPath?: string | null;
       coverArtPath?: string | null;
+      wideArtPath?: string | null;
       heroArtPath?: string | null;
       logoArtPath?: string | null;
       launchOptions?: string | null;
@@ -407,6 +427,7 @@ export default function App() {
           start_dir: params.startDir ?? null,
           icon_path: params.iconPath ?? null,
           cover_art_path: params.coverArtPath ?? null,
+          wide_art_path: params.wideArtPath ?? null,
           hero_art_path: params.heroArtPath ?? null,
           logo_art_path: params.logoArtPath ?? null,
           launch_options: params.launchOptions ?? null,
@@ -543,9 +564,15 @@ export default function App() {
             for (const [k, v] of Object.entries(vals)) {
               resolved = resolved.replace(`{${k}}`, v);
             }
+            const target = selectedTargetByTool[tool.id];
             handleInjectSteam({
-              appName: `${tool.name} Output`,
+              appName: target?.game_name?.trim() || `${tool.name} Output`,
               exePath: resolved,
+              coverArtPath: target?.cover_art ?? null,
+              wideArtPath: target?.wide_art ?? null,
+              heroArtPath: target?.hero_art ?? null,
+              logoArtPath: target?.logo_art ?? null,
+              iconPath: target?.icon ?? null,
               tags: [tool.platform, "Recomp"],
             });
           }
@@ -562,13 +589,21 @@ export default function App() {
             if (matchedManifest) {
               injectManifestToSteam(matchedManifest, lastFinished.output_binary);
             } else {
+              const target = selectedTargetByTool[lastFinished.manifest_id];
               handleInjectSteam({
                 appName:
+                  target?.game_name?.trim() ||
                   currentJob?.title.replace(
                     /^(Install Port|Compile|Recompile|Launch):\s*/,
                     ""
-                  ) || "Compiled Recomp",
+                  ) ||
+                  "Compiled Recomp",
                 exePath: lastFinished.output_binary,
+                coverArtPath: target?.cover_art ?? null,
+                wideArtPath: target?.wide_art ?? null,
+                heroArtPath: target?.hero_art ?? null,
+                logoArtPath: target?.logo_art ?? null,
+                iconPath: target?.icon ?? null,
                 tags: ["Recomp"],
               });
             }
@@ -610,6 +645,7 @@ export default function App() {
       handleInjectSteam,
       injectManifestToSteam,
       library,
+      selectedTargetByTool,
     ]
   );
 
@@ -798,6 +834,8 @@ export default function App() {
             showAdvancedGlobal={Boolean(config?.show_advanced_settings)}
             inputValuesByTool={toolInputs}
             onUpdateInput={handleUpdateToolInput}
+            selectedTargetByTool={selectedTargetByTool}
+            onUpdateTarget={handleUpdateToolTarget}
             onRunRecompiler={handleRunRecompiler}
             onInstallTool={handleInstallTool}
             syncingCatalog={syncingCatalog}
@@ -807,13 +845,19 @@ export default function App() {
               setLibrary(updated);
               notify(`Added '${manifest.name}'.`, "success");
             }}
-            onInjectCompiledOutput={(tool, binaryPath) =>
+            onInjectCompiledOutput={(tool, binaryPath) => {
+              const target = selectedTargetByTool[tool.id];
               handleInjectSteam({
-                appName: `${tool.name} Game`,
+                appName: target?.game_name?.trim() || `${tool.name} Game`,
                 exePath: binaryPath,
+                coverArtPath: target?.cover_art ?? null,
+                wideArtPath: target?.wide_art ?? null,
+                heroArtPath: target?.hero_art ?? null,
+                logoArtPath: target?.logo_art ?? null,
+                iconPath: target?.icon ?? null,
                 tags: [tool.platform, "Recomp"],
-              })
-            }
+              });
+            }}
             onPickPath={async (kind, title, defaultDirToken) => {
               const resolvedDefault = defaultDirToken
                 ? await api.resolveUserFolderToken(defaultDirToken).catch(() => null)
@@ -850,9 +894,17 @@ export default function App() {
               if (matchedManifest) {
                 injectManifestToSteam(matchedManifest, binaryPath);
               } else {
+                const target = lastFinished
+                  ? selectedTargetByTool[lastFinished.manifest_id]
+                  : undefined;
                 handleInjectSteam({
-                  appName: title,
+                  appName: target?.game_name?.trim() || title,
                   exePath: binaryPath,
+                  coverArtPath: target?.cover_art ?? null,
+                  wideArtPath: target?.wide_art ?? null,
+                  heroArtPath: target?.hero_art ?? null,
+                  logoArtPath: target?.logo_art ?? null,
+                  iconPath: target?.icon ?? null,
                   tags: ["Recomp"],
                 });
               }

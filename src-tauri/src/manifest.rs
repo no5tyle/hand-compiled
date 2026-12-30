@@ -108,6 +108,21 @@ fn default_schema_version() -> u32 {
     1
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtworkSource {
+    /// "libretro_thumbnails" | "gametdb" | "x360db" | "ps_store" | "titledb" | "steamgriddb"
+    pub provider: String,
+    pub label: String,
+    #[serde(default)]
+    pub index_url: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub image_template: Option<String>,
+    #[serde(default)]
+    pub search_url: Option<String>,
+}
+
 /// Canonical `recomplauncher.json` manifest schema supporting both
 /// pre-built standalone game recomps and generic CLI recompilers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -141,6 +156,8 @@ pub struct RecompManifest {
     pub requires_mmap_min_addr_zero: bool,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub artwork_source: Option<ArtworkSource>,
     #[serde(default)]
     pub dependencies: EntryDependencies,
     #[serde(default)]
@@ -368,6 +385,7 @@ pub fn write_generated_manifest(
         mode: RecompMode::Standalone,
         requires_mmap_min_addr_zero: source_recompiler.requires_mmap_min_addr_zero,
         tags: vec![source_recompiler.platform.clone(), "Recomp".to_string()],
+        artwork_source: None,
         dependencies: EntryDependencies::default(),
         standalone: Some(StandaloneConfig {
             binary_path: rel_binary,
@@ -419,6 +437,7 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
             mode: RecompMode::Standalone,
             requires_mmap_min_addr_zero: false,
             tags: vec!["N64".to_string(), "Standalone".to_string()],
+            artwork_source: None,
             dependencies: EntryDependencies::default(),
             standalone: Some(StandaloneConfig {
                 binary_path: "~/.local/share/hand-compiled/recomps/Zelda64Recomp/Zelda64Recompiled".to_string(),
@@ -448,6 +467,7 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
             mode: RecompMode::Standalone,
             requires_mmap_min_addr_zero: true,
             tags: vec!["Xbox 360".to_string(), "Standalone".to_string()],
+            artwork_source: None,
             dependencies: EntryDependencies::default(),
             standalone: Some(StandaloneConfig {
                 binary_path: "~/.local/share/hand-compiled/recomps/UnleashedRecomp/UnleashedRecomp".to_string(),
@@ -477,6 +497,7 @@ pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
             mode: RecompMode::Standalone,
             requires_mmap_min_addr_zero: false,
             tags: vec!["N64".to_string(), "Standalone".to_string()],
+            artwork_source: None,
             dependencies: EntryDependencies::default(),
             standalone: Some(StandaloneConfig {
                 binary_path: "~/.local/share/hand-compiled/recomps/Starship/Starship.appimage".to_string(),
