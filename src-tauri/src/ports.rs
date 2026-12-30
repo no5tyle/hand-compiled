@@ -735,7 +735,7 @@ async fn run_port_install_pipeline(
                             .to_string()
                     })?;
 
-                let extracted_dir = build_dir.join(".nsp_extracted");
+                let extracted_dir = default_data_dir().join("extracted").join(&recipe.id);
                 let extract_snippet = crate::nsp::build_port_nsp_extract_script(
                     &base_nsp,
                     update_nsp,
@@ -751,7 +751,8 @@ async fn run_port_install_pipeline(
 
             script_lines.extend(vec![
                 format!(
-                    "if [ -d '{}'/'.git' ]; then git -C '{}' pull --ff-only; else git clone --depth 1 --recurse-submodules '{}' '{}'; fi",
+                    "if [ -d '{}'/'.git' ]; then git -C '{}' pull --ff-only; else rm -rf '{}' && git clone --depth 1 --recurse-submodules '{}' '{}'; fi",
+                    build_dir.display(),
                     build_dir.display(),
                     build_dir.display(),
                     recipe.repo_url,

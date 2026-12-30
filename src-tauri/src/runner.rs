@@ -658,7 +658,7 @@ async fn spawn_streaming_job(
                         JobLogEvent {
                             job_id: jid.clone(),
                             stream: "stdout".to_string(),
-                            line,
+                            line: crate::storage::sanitize_log_line_for_pr(&line, None),
                             timestamp: Utc::now().to_rfc3339(),
                         },
                     );
@@ -677,7 +677,7 @@ async fn spawn_streaming_job(
                         JobLogEvent {
                             job_id: jid.clone(),
                             stream: "stderr".to_string(),
-                            line,
+                            line: crate::storage::sanitize_log_line_for_pr(&line, None),
                             timestamp: Utc::now().to_rfc3339(),
                         },
                     );
