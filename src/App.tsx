@@ -144,6 +144,19 @@ export default function App() {
     () => library.filter((m) => m.mode === "cli_recompiler"),
     [library]
   );
+  const visibleTabs = useMemo(
+    () =>
+      cliRecompilers.length > 0
+        ? TABS
+        : TABS.filter((t) => t.id !== "recompilers"),
+    [cliRecompilers.length]
+  );
+
+  useEffect(() => {
+    if (activeTab === "recompilers" && cliRecompilers.length === 0) {
+      setActiveTab("ports");
+    }
+  }, [activeTab, cliRecompilers.length]);
   const filteredRecompilers = useMemo(
     () =>
       selectedPlatform === "All"
@@ -647,12 +660,15 @@ export default function App() {
   const handleGamepadAction = useCallback(
     (action: GamepadAction) => {
       if (action === "TAB_NEXT" || action === "TAB_PREV") {
-        const idx = TABS.findIndex((t) => t.id === activeTab);
+        const idx = Math.max(
+          0,
+          visibleTabs.findIndex((t) => t.id === activeTab)
+        );
         const nextIdx =
           action === "TAB_NEXT"
-            ? (idx + 1) % TABS.length
-            : (idx - 1 + TABS.length) % TABS.length;
-        setActiveTab(TABS[nextIdx].id);
+            ? (idx + 1) % visibleTabs.length
+            : (idx - 1 + visibleTabs.length) % visibleTabs.length;
+        setActiveTab(visibleTabs[nextIdx].id);
         return;
       }
 
@@ -770,6 +786,7 @@ export default function App() {
     },
     [
       activeTab,
+      visibleTabs,
       standaloneGames,
       libraryFocus,
       filteredPorts,
@@ -828,7 +845,7 @@ export default function App() {
 
         {/* Clean Segmented Navigation */}
         <nav className="flex items-center gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-900">
-          {TABS.map((tab) => {
+          {visibleTabs.map((tab) => {
             const active = activeTab === tab.id;
             return (
               <button
@@ -1031,7 +1048,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === "recompilers" && (
+        {activeTab === "recompilers" && cliRecompilers.length > 0 && (
           <RecompilersView
             recompilers={cliRecompilers}
             toolStatuses={toolStatuses}
