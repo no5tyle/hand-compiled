@@ -254,12 +254,24 @@ pub fn bundled_fallback_dependencies() -> HashMap<String, DependencyDefinition> 
 }
 
 pub fn load_cached_or_fallback_dependencies() -> HashMap<String, DependencyDefinition> {
+    let fallback = bundled_fallback_dependencies();
     let cat = load_cached_or_fallback_catalog();
     if cat.dependencies.is_empty() {
-        bundled_fallback_dependencies()
-    } else {
-        cat.dependencies
+        return fallback;
     }
+    let mut merged = cat.dependencies;
+    for (id, def) in fallback {
+        match merged.get(&id) {
+            None => {
+                merged.insert(id, def);
+            }
+            Some(existing) if id == "opengl" && existing.probe.header.is_none() => {
+                merged.insert(id, def);
+            }
+            _ => {}
+        }
+    }
+    merged
 }
 
 pub fn load_cached_or_fallback_recompilers() -> Vec<RecompManifest> {

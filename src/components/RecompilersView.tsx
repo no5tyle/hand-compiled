@@ -240,6 +240,37 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
     return out;
   }, [activeTool, activeValues]);
 
+  const isToolInstalled = Boolean(
+    !activeTool?.repo_url || toolStatuses[activeTool.id]?.installed
+  );
+
+  const requiredFilesInfo = useMemo(() => {
+    if (!activeTool?.recompiler) return [];
+    const items = activeTool.recompiler.inputs
+      .filter((f) => f.required && f.key !== "output_dir")
+      .map((f) => ({
+        key: f.key,
+        label:
+          activeTool.platform === "Switch" && f.key === "exefs_romfs_dir"
+            ? `${f.label} or base .nsp`
+            : f.label,
+        hint: f.help_text || f.placeholder || "",
+        dir: f.default_dir || null,
+      }));
+    if (
+      activeTool.platform === "Switch" &&
+      activeTool.recompiler.inputs.some((f) => f.key === "exefs_romfs_dir")
+    ) {
+      items.push({
+        key: "prod_keys",
+        label: "Switch prod.keys (for .nsp extraction)",
+        hint: "Required if providing a .nsp instead of pre-extracted exefs/ and romfs/ folders.",
+        dir: "$KEYS",
+      });
+    }
+    return items;
+  }, [activeTool]);
+
   const requiredFields = useMemo(
     () =>
       activeTool?.recompiler?.inputs.filter(
@@ -471,6 +502,61 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
                 dependencies={activeTool.dependencies}
               />
 
+              {/* Required Files Summary */}
+              {requiredFilesInfo.length > 0 && (
+                <div className="rounded-lg border border-neutral-200 bg-neutral-50/70 p-3.5 dark:border-neutral-800 dark:bg-neutral-900/50">
+                  <div className="mb-2 text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+                    Required files
+                  </div>
+                  <ul className="space-y-1.5">
+                    {requiredFilesInfo.map((item) => (
+                      <li
+                        key={item.key}
+                        className="flex flex-wrap items-start justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="font-medium text-neutral-800 dark:text-neutral-200">
+                            {item.label}
+                          </span>
+                          {item.hint && (
+                            <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                              {item.hint}
+                            </p>
+                          )}
+                        </div>
+                        {item.dir && (
+                          <span className="shrink-0 rounded bg-neutral-200/70 px-1.5 py-0.5 font-mono text-[10px] text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+                            {item.dir}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {!isToolInstalled ? (
+                <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-neutral-300 bg-neutral-50/60 px-6 py-10 text-center dark:border-neutral-700 dark:bg-neutral-900/40">
+                  <Download className="h-6 w-6 text-neutral-400 dark:text-neutral-500" />
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                      Install {activeTool.name} first
+                    </h3>
+                    <p className="max-w-md text-xs text-neutral-500 dark:text-neutral-400">
+                      Install this tool and its build dependencies before configuring game files or compiling.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onInstallTool(activeTool)}
+                    className="mt-1 inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-blue-700 active:bg-blue-800"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Install Tool
+                  </button>
+                </div>
+              ) : (
+                <>
               {/* Essential Inputs Only */}
               <div className="space-y-4">
                 {requiredFields.map((field) => {
@@ -900,6 +986,8 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
                   </button>
                 )}
               </div>
+                </>
+              )}
             </div>
           ) : (
             <div className="flex flex-1 items-center justify-center text-sm text-neutral-500">

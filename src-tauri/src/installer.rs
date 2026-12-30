@@ -123,7 +123,15 @@ pub fn build_install_shell_script(manifest: &RecompManifest) -> Result<(String, 
     let mut steps = vec!["set -e".to_string()];
 
     let dep_registry = load_cached_or_fallback_dependencies();
-    let dep_prelude = build_auto_install_prelude(&manifest.dependencies, &dep_registry);
+    let mut effective_deps = manifest.dependencies.clone();
+    if manifest.id == "switch2recomp" {
+        for req in ["gcc", "sdl2", "opengl", "egl", "x11"] {
+            if !effective_deps.build.iter().any(|d| d == req) {
+                effective_deps.build.push(req.to_string());
+            }
+        }
+    }
+    let dep_prelude = build_auto_install_prelude(&effective_deps, &dep_registry);
     if !dep_prelude.is_empty() {
         steps.push(dep_prelude);
     }
