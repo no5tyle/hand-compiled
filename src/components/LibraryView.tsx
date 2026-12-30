@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  Download,
   FolderOpen,
   Gamepad2,
   ImageDown,
@@ -27,6 +28,7 @@ interface LibraryViewProps {
   onAddStandalone: (manifest: RecompManifest) => Promise<void>;
   onRemoveManifest: (id: string) => Promise<void>;
   onPickBinary: () => Promise<string | null>;
+  onGoToPorts: () => void;
   onGoToLinuxSettings: () => void;
 }
 
@@ -44,6 +46,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onAddStandalone,
   onRemoveManifest,
   onPickBinary,
+  onGoToPorts,
   onGoToLinuxSettings,
 }) => {
   const [showAddModal, setShowAddModal] = useState(false);
@@ -199,11 +202,29 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-neutral-300 bg-white p-10 text-center dark:border-neutral-800 dark:bg-[#16181d]">
           <Gamepad2 className="mb-2.5 h-8 w-8 text-neutral-400" />
           <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-            No games in your library
+            No games installed yet
           </h2>
-          <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-            Import a recomplauncher.json manifest or add a standalone binary.
+          <p className="mt-1 max-w-md text-sm text-neutral-500 dark:text-neutral-400">
+            Install a playable port from the Ports tab, compile a title with a CLI recompiler, or import an existing <code className="font-mono text-xs">recomplauncher.json</code>.
           </p>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={onGoToPorts}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-blue-700"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Browse Playable Ports
+            </button>
+            <button
+              type="button"
+              onClick={onImportManifest}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3.5 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              Import Manifest
+            </button>
+          </div>
         </div>
       )}
 

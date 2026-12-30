@@ -14,8 +14,9 @@ use uuid::Uuid;
 use crate::config::LauncherConfig;
 use crate::distro::SystemEnvironment;
 use crate::manifest::{
-    discover_compiled_binary, load_library, render_args_template, render_string_template,
-    save_library, upsert_manifest_in_vec, write_generated_manifest, RecompManifest, RecompMode,
+    discover_compiled_binary, load_library, normalize_recompiler_inputs, render_args_template,
+    render_string_template, save_library, upsert_manifest_in_vec, write_generated_manifest,
+    RecompManifest, RecompMode,
 };
 use crate::nsp::{
     build_nsp_extract_and_recomp_script, detect_switch_prod_keys, is_nsp_path,
@@ -223,6 +224,7 @@ pub async fn start_recompiler_job(
         .as_ref()
         .ok_or_else(|| "Missing recompiler configuration in manifest".to_string())?;
 
+    let inputs = normalize_recompiler_inputs(&recomp.inputs, &inputs)?;
     let args = render_args_template(&recomp.args_template, &inputs)?;
     let expected_binary = recomp
         .expected_output_binary

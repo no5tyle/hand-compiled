@@ -946,6 +946,7 @@ export default function App() {
                 title: "Select Standalone Binary or AppImage",
               })
             }
+            onGoToPorts={() => setActiveTab("ports")}
             onGoToLinuxSettings={() => {
               setSettingsSection("system");
               setActiveTab("settings");
