@@ -661,7 +661,9 @@ pub async fn run_dependency_preflight(
         }
     }
 
-    let out = Command::new(&plan.program)
+    let mut preflight_cmd = Command::new(&plan.program);
+    crate::distro::sanitize_tokio_command(&mut preflight_cmd);
+    let out = preflight_cmd
         .args(&plan.args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

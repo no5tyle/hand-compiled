@@ -217,7 +217,9 @@ async fn extract_archive(archive: &Path, dest_dir: &Path) -> Result<(), String> 
 
     if name_lower.ends_with(".zip") {
         // Try `unzip`, fall back to `bsdtar` (always present on Arch/CachyOS/SteamOS)
-        let unzip_res = Command::new("unzip")
+        let mut unzip_cmd = Command::new("unzip");
+        crate::distro::sanitize_tokio_command(&mut unzip_cmd);
+        let unzip_res = unzip_cmd
             .args([
                 "-o",
                 archive.to_string_lossy().as_ref(),
@@ -232,7 +234,9 @@ async fn extract_archive(archive: &Path, dest_dir: &Path) -> Result<(), String> 
         match unzip_res {
             Ok(out) if out.status.success() => return Ok(()),
             _ => {
-                let bsdtar = Command::new("bsdtar")
+                let mut bsdtar_cmd = Command::new("bsdtar");
+                crate::distro::sanitize_tokio_command(&mut bsdtar_cmd);
+                let bsdtar = bsdtar_cmd
                     .args([
                         "-xf",
                         archive.to_string_lossy().as_ref(),
@@ -258,7 +262,9 @@ async fn extract_archive(archive: &Path, dest_dir: &Path) -> Result<(), String> 
         || name_lower.ends_with(".tar.xz")
         || name_lower.ends_with(".tar.zst")
     {
-        let out = Command::new("tar")
+        let mut tar_cmd = Command::new("tar");
+        crate::distro::sanitize_tokio_command(&mut tar_cmd);
+        let out = tar_cmd
             .args([
                 "-xf",
                 archive.to_string_lossy().as_ref(),
@@ -558,7 +564,9 @@ async fn run_port_install_pipeline(
                     "stdout",
                     format!("Installing user Flatpak bundle {}...", bundle.display()),
                 );
-                let out = Command::new("flatpak")
+                let mut flatpak_cmd = Command::new("flatpak");
+                crate::distro::sanitize_tokio_command(&mut flatpak_cmd);
+                let out = flatpak_cmd
                     .args([
                         "install",
                         "--user",
@@ -671,7 +679,9 @@ async fn run_port_install_pipeline(
                 }
             }
 
-            let out = Command::new(&plan.program)
+            let mut build_cmd = Command::new(&plan.program);
+            crate::distro::sanitize_tokio_command(&mut build_cmd);
+            let out = build_cmd
                 .args(&plan.args)
                 .stdin(Stdio::null())
                 .output()
