@@ -1,8 +1,10 @@
+use crc32fast::Hasher;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::config::default_data_dir;
+use crate::steam_vdf::SteamShortcutRequest;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SteamGridArtwork {
@@ -144,10 +146,10 @@ pub async fn fetch_steamgriddb_artwork(
     let steam_grid_files_written = if let Some((grid_dir, app_id)) = steam_grid_target {
         let artwork = SteamGridArtwork {
             vertical_capsule: local_cover.clone(),
-            wide_capsule: None,
+            wide_capsule: local_cover.clone(),
             hero: local_hero.clone(),
             logo: local_logo.clone(),
-            icon: local_icon.clone(),
+            icon: local_icon.clone().or_else(|| local_cover.clone()),
         };
         inject_grid_artwork_files(&grid_dir, app_id, &artwork)?
     } else {
@@ -184,25 +186,222 @@ async fn fetch_first_asset_url(
         .map(|s| s.to_string())
 }
 
+fn slugify_artwork_id(name: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = slug.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "game".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn infer_image_extension(url: &str, content_type: Option<&str>) -> &'static str {
+    if let Some(ct) = content_type {
+        let ct_lower = ct.to_ascii_lowercase();
+        if ct_lower.contains("image/png") {
+            return "png";
+        }
+        if ct_lower.contains("image/jpeg") || ct_lower.contains("image/jpg") {
+            return "jpg";
+        }
+        if ct_lower.contains("image/webp") {
+            return "webp";
+        }
+        if ct_lower.contains("image/x-icon") || ct_lower.contains("image/vnd.microsoft.icon") {
+            return "ico";
+        }
+    }
+    let clean = url.split('?').next().unwrap_or(url);
+    match Path::new(clean)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => "png",
+        Some("jpg") | Some("jpeg") => "jpg",
+        Some("webp") => "webp",
+        Some("ico") => "ico",
+        _ => "png",
+    }
+}
+
+fn url_short_hash(url: &str) -> String {
+    let mut hasher = Hasher::new();
+    hasher.update(url.as_bytes());
+    format!("{:08x}", hasher.finalize())
+}
+
 async fn download_asset(
     client: &reqwest::Client,
     url: Option<&str>,
     dest_dir: &Path,
     stem: &str,
 ) -> Option<String> {
-    let url = url?;
-    let ext = url
-        .split('?')
-        .next()
-        .and_then(|clean| Path::new(clean).extension())
-        .and_then(|e| e.to_str())
-        .filter(|e| matches!(*e, "png" | "jpg" | "jpeg" | "webp" | "ico"))
-        .unwrap_or("png");
+    let url = url?.trim();
+    if url.is_empty() {
+        return None;
+    }
 
-    let bytes = client.get(url).send().await.ok()?.bytes().await.ok()?;
+    let resp = client.get(url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+    if let Some(ref ct) = content_type {
+        if ct.to_ascii_lowercase().contains("text/html") {
+            return None;
+        }
+    }
+    let ext = infer_image_extension(url, content_type.as_deref());
+    let bytes = resp.bytes().await.ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+
+    fs::create_dir_all(dest_dir).ok()?;
     let dest = dest_dir.join(format!("{stem}.{ext}"));
-    fs::write(&dest, &bytes).ok()?;
+    let tmp = dest_dir.join(format!("{stem}.{ext}.tmp"));
+    fs::write(&tmp, &bytes).ok()?;
+    fs::rename(&tmp, &dest).ok()?;
     Some(dest.to_string_lossy().to_string())
+}
+
+async fn resolve_artwork_source_to_local(
+    client: &reqwest::Client,
+    source: Option<&str>,
+    cache_dir: &Path,
+    stem: &str,
+) -> Option<String> {
+    let raw = source?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if raw.starts_with("http://") || raw.starts_with("https://") {
+        let hashed_stem = format!("{stem}-{}", url_short_hash(raw));
+        for ext in ["png", "jpg", "webp", "ico"] {
+            let cached = cache_dir.join(format!("{hashed_stem}.{ext}"));
+            if cached.is_file()
+                && cached
+                    .metadata()
+                    .map(|m| m.len() > 0)
+                    .unwrap_or(false)
+            {
+                return Some(cached.to_string_lossy().to_string());
+            }
+        }
+        return download_asset(client, Some(raw), cache_dir, &hashed_stem).await;
+    }
+
+    let expanded = shellexpand::tilde(raw).into_owned();
+    if Path::new(&expanded).is_file() {
+        Some(expanded)
+    } else {
+        None
+    }
+}
+
+/// Resolves remote `http(s)://` artwork URLs on a `SteamShortcutRequest` into cached local files
+/// so `inject_shortcut_into_vdf` can write them into Steam's `config/grid/` directory.
+/// When a SteamGridDB API key is configured and artwork slots are missing, enriches missing slots
+/// via SteamGridDB automatically (non-fatal on failure).
+pub async fn resolve_shortcut_artwork(
+    req: &SteamShortcutRequest,
+    steamgriddb_api_key: Option<&str>,
+) -> SteamShortcutRequest {
+    let mut resolved = req.clone();
+    let slug = slugify_artwork_id(&req.app_name);
+    let cache_dir = artwork_cache_dir(&slug);
+
+    let client = match reqwest::Client::builder()
+        .user_agent("Hand-Compiled/0.1")
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return resolved,
+    };
+
+    resolved.cover_art_path = resolve_artwork_source_to_local(
+        &client,
+        req.cover_art_path.as_deref(),
+        &cache_dir,
+        "cover",
+    )
+    .await;
+    resolved.wide_art_path = resolve_artwork_source_to_local(
+        &client,
+        req.wide_art_path.as_deref(),
+        &cache_dir,
+        "wide",
+    )
+    .await;
+    resolved.hero_art_path = resolve_artwork_source_to_local(
+        &client,
+        req.hero_art_path.as_deref(),
+        &cache_dir,
+        "hero",
+    )
+    .await;
+    resolved.logo_art_path = resolve_artwork_source_to_local(
+        &client,
+        req.logo_art_path.as_deref(),
+        &cache_dir,
+        "logo",
+    )
+    .await;
+    resolved.icon_path = resolve_artwork_source_to_local(
+        &client,
+        req.icon_path.as_deref(),
+        &cache_dir,
+        "icon",
+    )
+    .await;
+
+    let missing_any = resolved.cover_art_path.is_none()
+        || resolved.hero_art_path.is_none()
+        || resolved.logo_art_path.is_none()
+        || resolved.icon_path.is_none();
+
+    if missing_any {
+        if let Some(key) = steamgriddb_api_key.map(str::trim).filter(|k| !k.is_empty()) {
+            if let Ok(sgdb) = fetch_steamgriddb_artwork(key, &slug, &req.app_name, None).await {
+                if resolved.cover_art_path.is_none() {
+                    resolved.cover_art_path = sgdb.local_cover_path;
+                }
+                if resolved.hero_art_path.is_none() {
+                    resolved.hero_art_path = sgdb.local_hero_path;
+                }
+                if resolved.logo_art_path.is_none() {
+                    resolved.logo_art_path = sgdb.local_logo_path;
+                }
+                if resolved.icon_path.is_none() {
+                    resolved.icon_path = sgdb.local_icon_path;
+                }
+            }
+        }
+    }
+
+    if resolved.icon_path.is_none() {
+        resolved.icon_path = resolved.cover_art_path.clone();
+    }
+
+    resolved
 }
 
 #[cfg(test)]
@@ -239,5 +438,22 @@ mod tests {
         assert!(grid_dir.join("2847192011p.png").exists());
         assert!(grid_dir.join("2847192011_hero.jpg").exists());
         assert!(grid_dir.join("2847192011_icon.png").exists());
+    }
+
+    #[test]
+    fn slugifies_game_names_and_infers_image_extensions() {
+        assert_eq!(slugify_artwork_id("Banjo: Recompiled"), "banjo-recompiled");
+        assert_eq!(slugify_artwork_id("   "), "game");
+        assert_eq!(
+            infer_image_extension(
+                "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_64/master/Named_Boxarts/Banjo-Kazooie%20%28USA%29.png",
+                None
+            ),
+            "png"
+        );
+        assert_eq!(
+            infer_image_extension("https://example.com/art?id=1", Some("image/jpeg")),
+            "jpg"
+        );
     }
 }

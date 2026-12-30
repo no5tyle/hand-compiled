@@ -428,6 +428,25 @@ export default function App() {
     [config, notify]
   );
 
+  const injectManifestToSteam = useCallback(
+    (game: RecompManifest, fallbackExePath?: string) => {
+      const exePath = game.standalone?.binary_path || fallbackExePath;
+      if (!exePath) return;
+      handleInjectSteam({
+        appName: game.name,
+        exePath,
+        startDir: game.standalone?.working_dir,
+        iconPath: game.icon,
+        coverArtPath: game.cover_art,
+        heroArtPath: game.hero_art,
+        logoArtPath: game.logo_art,
+        launchOptions: game.standalone?.launch_args?.join(" ") || null,
+        tags: game.tags,
+      });
+    },
+    [handleInjectSteam]
+  );
+
   const handleFixMmap = useCallback(async () => {
     setFixingMmap(true);
     try {
@@ -491,14 +510,7 @@ export default function App() {
         } else if (action === "SECONDARY") {
           const game = standaloneGames[libraryFocus];
           if (game?.standalone) {
-            handleInjectSteam({
-              appName: game.name,
-              exePath: game.standalone.binary_path,
-              startDir: game.standalone.working_dir,
-              iconPath: game.icon,
-              launchOptions: game.standalone.launch_args.join(" "),
-              tags: game.tags,
-            });
+            injectManifestToSteam(game);
           }
         }
       } else if (activeTab === "ports") {
@@ -543,13 +555,23 @@ export default function App() {
           if (isRunning && currentJob) {
             api.cancelJob(currentJob.job_id);
           } else if (lastFinished?.success && lastFinished.output_binary) {
-            handleInjectSteam({
-              appName:
-                currentJob?.title.replace(/^(Compile|Recompile|Launch):\s*/, "") ||
-                "Compiled Recomp",
-              exePath: lastFinished.output_binary,
-              tags: ["Recomp"],
-            });
+            const matchedManifest =
+              lastFinished.registered_manifest ||
+              library.find((m) => m.id === lastFinished.manifest_id) ||
+              null;
+            if (matchedManifest) {
+              injectManifestToSteam(matchedManifest, lastFinished.output_binary);
+            } else {
+              handleInjectSteam({
+                appName:
+                  currentJob?.title.replace(
+                    /^(Install Port|Compile|Recompile|Launch):\s*/,
+                    ""
+                  ) || "Compiled Recomp",
+                exePath: lastFinished.output_binary,
+                tags: ["Recomp"],
+              });
+            }
           }
         } else if (action === "BACK") {
           setActiveTab("library");
@@ -586,6 +608,8 @@ export default function App() {
       handleInstallPort,
       handleRunRecompiler,
       handleInjectSteam,
+      injectManifestToSteam,
+      library,
     ]
   );
 
@@ -694,20 +718,7 @@ export default function App() {
             showAdvanced={Boolean(config?.show_advanced_settings)}
             fetchingArtworkId={fetchingArtworkId}
             onLaunch={handleLaunchGame}
-            onInjectSteam={(game) => {
-              if (!game.standalone) return;
-              handleInjectSteam({
-                appName: game.name,
-                exePath: game.standalone.binary_path,
-                startDir: game.standalone.working_dir,
-                iconPath: game.icon,
-                coverArtPath: game.cover_art,
-                heroArtPath: game.hero_art,
-                logoArtPath: game.logo_art,
-                launchOptions: game.standalone.launch_args.join(" "),
-                tags: game.tags,
-              });
-            }}
+            onInjectSteam={(game) => injectManifestToSteam(game)}
             onFetchArtwork={handleFetchArtwork}
             onImportManifest={handleImportManifest}
             onAddStandalone={async (manifest) => {
@@ -829,13 +840,23 @@ export default function App() {
               if (currentJob) api.cancelJob(currentJob.job_id);
             }}
             onClearLogs={() => setLogs([])}
-            onInjectOutputToSteam={(binaryPath, title) =>
-              handleInjectSteam({
-                appName: title,
-                exePath: binaryPath,
-                tags: ["Recomp"],
-              })
-            }
+            onInjectOutputToSteam={(binaryPath, title) => {
+              const matchedManifest =
+                lastFinished?.registered_manifest ||
+                (lastFinished
+                  ? library.find((m) => m.id === lastFinished.manifest_id)
+                  : undefined) ||
+                null;
+              if (matchedManifest) {
+                injectManifestToSteam(matchedManifest, binaryPath);
+              } else {
+                handleInjectSteam({
+                  appName: title,
+                  exePath: binaryPath,
+                  tags: ["Recomp"],
+                });
+              }
+            }}
             onOpenInLibrary={(manifestId) => {
               const idx = standaloneGames.findIndex((g) => g.id === manifestId);
               if (idx >= 0) setLibraryFocus(idx);

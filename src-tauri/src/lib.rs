@@ -409,10 +409,13 @@ async fn inject_steam_shortcut(
         "No Steam userdata profile found. Check ~/.local/share/Steam/userdata or set a custom path in Settings -> Advanced.".to_string()
     })?;
 
+    let resolved_request =
+        steam_grid::resolve_shortcut_artwork(&request, cfg.steamgriddb_api_key.as_deref()).await;
+
     inject_shortcut_into_vdf(
         &PathBuf::from(&profile.shortcuts_vdf_path),
         &profile.user_id,
-        &request,
+        &resolved_request,
     )
     .map_err(|e| format!("Failed to update shortcuts.vdf: {e}"))
 }
