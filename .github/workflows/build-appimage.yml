@@ -94,24 +94,32 @@ jobs:
         id: version
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            TAG="${GITHUB_REF_NAME}"
           elif [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == "refs/heads/main" ]]; then
-            echo "tag=v0.1.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+            TAG="v0.1.${GITHUB_RUN_NUMBER}"
           else
-            echo "tag=v0.1.0-dev.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+            TAG="v0.1.0-dev.${GITHUB_RUN_NUMBER}"
           fi
+          SEMVER="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
 
       - name: Build AppImage via Tauri CLI
         env:
           NO_STRIP: "true"
           APPIMAGE_EXTRACT_AND_RUN: "1"
           HAND_COMPILED_RELEASE_TAG: ${{ steps.version.outputs.tag }}
-        run: npx tauri build --bundles appimage
+        run: npx tauri build --bundles appimage --config "{\"version\":\"${{ steps.version.outputs.semver }}\"}"
 
-      - name: Generate SHA256 checksums
+      - name: Normalize AppImage filename & generate SHA256 checksums
         run: |
           cd src-tauri/target/release/bundle/appimage
-          sha256sum *.AppImage > SHA256SUMS.txt
+          BUILT_APPIMAGE="$(ls -1 *.AppImage | head -n 1)"
+          FINAL_NAME="Hand-Compiled-${{ steps.version.outputs.tag }}-amd64.AppImage"
+          if [ "$BUILT_APPIMAGE" != "$FINAL_NAME" ]; then
+            mv "$BUILT_APPIMAGE" "$FINAL_NAME"
+          fi
+          sha256sum "$FINAL_NAME" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Upload AppImage artifact
