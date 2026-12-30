@@ -830,6 +830,15 @@ export default function App() {
                 defaultPath: userDirs?.root ?? null,
               })
             }
+            onRescaffoldUserDirs={async () => {
+              try {
+                const dirs = await api.getUserDirectories();
+                setUserDirs(dirs);
+                notify(`Verified and scaffolded folders in ${dirs.root}.`, "success");
+              } catch (err) {
+                notify(String(err), "error");
+              }
+            }}
           />
         )}
 

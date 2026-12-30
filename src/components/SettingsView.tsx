@@ -35,6 +35,7 @@ interface SettingsViewProps {
   onRefreshSystem: () => void;
   onUpdateConfig: (next: LauncherConfig) => Promise<void>;
   onPickUserDataRoot: () => Promise<string | null>;
+  onRescaffoldUserDirs: () => Promise<void>;
 }
 
 function Switch({
@@ -96,8 +97,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onRefreshSystem,
   onUpdateConfig,
   onPickUserDataRoot,
+  onRescaffoldUserDirs,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [rescaffolding, setRescaffolding] = useState(false);
   const showAdvanced = Boolean(config?.show_advanced_settings);
 
   const navItems: Array<{
@@ -301,6 +304,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   >
                     <FolderSearch className="h-3.5 w-3.5" />
                     Browse
+                  </button>
+                  <button
+                    type="button"
+                    disabled={rescaffolding}
+                    title="Recreate any missing roms, bios, keys, firmware, saves, or mods subfolders without removing existing files"
+                    onClick={async () => {
+                      setRescaffolding(true);
+                      try {
+                        await onRescaffoldUserDirs();
+                      } finally {
+                        setRescaffolding(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:bg-[#16181d] dark:text-neutral-200 dark:hover:bg-neutral-800"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${rescaffolding ? "animate-spin" : ""}`}
+                    />
+                    {rescaffolding ? "Scaffolding..." : "Re-scaffold"}
                   </button>
                 </div>
                 {userDirs && (
