@@ -4,7 +4,10 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
   ArtworkFetchResult,
+  ArtworkSearchResult,
+  ArtworkSource,
   CatalogSyncResult,
+  CompiledTargetMetadata,
   DependencyDefinition,
   DependencyPreflightReport,
   ExportedLogResult,
@@ -1072,7 +1075,8 @@ export const api = {
 
   async runRecompiler(
     manifestId: string,
-    inputs: Record<string, string>
+    inputs: Record<string, string>,
+    targetGame?: CompiledTargetMetadata | null
   ): Promise<string> {
     if (!isTauriRuntime()) {
       const jobId = `job-${Date.now()}`;
@@ -1108,12 +1112,18 @@ export const api = {
             const autoRegistered: RecompManifest = {
               schema_version: 1,
               id: `compiled-${manifestId}-${Date.now()}`,
-              name: "Switch Title",
-              game_title: `Compiled with ${manifest?.name ?? manifestId}`,
+              name: targetGame?.game_name?.trim() || "Switch Title",
+              game_title:
+                targetGame?.game_name?.trim() ||
+                `Compiled with ${manifest?.name ?? manifestId}`,
               platform: manifest?.platform ?? "Switch",
               version: "1.0.0",
               description: `Automatically registered static recompilation built using ${manifest?.name ?? manifestId}.`,
               author: manifest?.name ?? null,
+              cover_art: targetGame?.cover_art ?? null,
+              hero_art: targetGame?.hero_art ?? null,
+              logo_art: targetGame?.logo_art ?? null,
+              icon: targetGame?.icon ?? null,
               mode: "standalone",
               requires_mmap_min_addr_zero: Boolean(manifest?.requires_mmap_min_addr_zero),
               tags: [manifest?.platform ?? "Switch", "Recomp"],
@@ -1145,7 +1155,11 @@ export const api = {
       });
       return jobId;
     }
-    return invoke<string>("run_recompiler", { manifestId, inputs });
+    return invoke<string>("run_recompiler", {
+      manifestId,
+      inputs,
+      targetGame: targetGame ?? null,
+    });
   },
 
   async launchStandalone(
@@ -1263,6 +1277,32 @@ export const api = {
       };
     }
     return invoke<SteamInjectResult>("inject_steam_shortcut", { request });
+  },
+
+  async searchRecompilerArtwork(
+    source: ArtworkSource,
+    query: string,
+    limit = 18
+  ): Promise<ArtworkSearchResult[]> {
+    if (!isTauriRuntime()) {
+      const q = query.trim();
+      if (q.length < 2) return [];
+      return [
+        {
+          id: "mock-1",
+          title: q,
+          subtitle: "USA",
+          cover_url:
+            "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_64/master/Named_Boxarts/Banjo-Kazooie%20%28USA%29.png",
+          source_label: source.label,
+        },
+      ];
+    }
+    return invoke<ArtworkSearchResult[]>("search_recompiler_artwork", {
+      source,
+      query,
+      limit,
+    });
   },
 
   async pickPath(options: {

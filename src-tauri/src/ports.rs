@@ -183,6 +183,7 @@ fn write_port_manifest(
         mode: RecompMode::Standalone,
         requires_mmap_min_addr_zero: recipe.requires_mmap_min_addr_zero,
         tags: recipe.tags.clone(),
+        artwork_source: None,
         dependencies: recipe.dependencies.clone(),
         standalone: Some(StandaloneConfig {
             binary_path: rel_or_abs_bin,

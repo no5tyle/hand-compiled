@@ -5,14 +5,20 @@ import {
   Download,
   FileArchive,
   FolderSearch,
+  Image as ImageIcon,
   KeyRound,
+  Loader2,
   Play,
   Plus,
   PlusSquare,
   RefreshCw,
+  Search,
   X,
 } from "lucide-react";
 import type {
+  ArtworkSearchResult,
+  ArtworkSource,
+  CompiledTargetMetadata,
   LauncherConfig,
   RecompManifest,
   SystemEnvironment,
@@ -33,6 +39,8 @@ interface RecompilersViewProps {
   showAdvancedGlobal: boolean;
   inputValuesByTool: Record<string, Record<string, string>>;
   onUpdateInput: (toolId: string, key: string, value: string) => void;
+  selectedTargetByTool: Record<string, CompiledTargetMetadata>;
+  onUpdateTarget: (toolId: string, target: CompiledTargetMetadata | null) => void;
   onRunRecompiler: (tool: RecompManifest) => void;
   onInstallTool: (tool: RecompManifest) => void;
   syncingCatalog: boolean;
@@ -72,6 +80,8 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
   showAdvancedGlobal,
   inputValuesByTool,
   onUpdateInput,
+  selectedTargetByTool,
+  onUpdateTarget,
   onRunRecompiler,
   onInstallTool,
   syncingCatalog,
@@ -90,6 +100,12 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
   );
   const [toolWorkdir, setToolWorkdir] = useState("~/recomp-tools/Switch2RECOMP");
   const [toolExpectedBin, setToolExpectedBin] = useState("{output_dir}/game_recomp");
+
+  const [artQuery, setArtQuery] = useState("");
+  const [artResults, setArtResults] = useState<ArtworkSearchResult[]>([]);
+  const [artSearching, setArtSearching] = useState(false);
+  const [artError, setArtError] = useState<string | null>(null);
+  const [artSearchedOnce, setArtSearchedOnce] = useState(false);
 
   const listRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
@@ -127,6 +143,44 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
   }, [activeTool, inputValuesByTool, onUpdateInput]);
 
   const activeValues = activeTool ? inputValuesByTool[activeTool.id] || {} : {};
+  const activeTarget = activeTool ? selectedTargetByTool[activeTool.id] || null : null;
+  const activeArtworkSource: ArtworkSource | null = useMemo(() => {
+    if (!activeTool) return null;
+    if (activeTool.artwork_source) return activeTool.artwork_source;
+    return {
+      provider: "steamgriddb",
+      label: "SteamGridDB",
+    };
+  }, [activeTool]);
+
+  useEffect(() => {
+    setArtQuery("");
+    setArtResults([]);
+    setArtError(null);
+    setArtSearchedOnce(false);
+  }, [activeTool?.id]);
+
+  const handleSearchArtwork = async () => {
+    if (!activeArtworkSource) return;
+    const trimmed = artQuery.trim();
+    if (trimmed.length < 2) {
+      setArtError("Enter at least 2 characters to search.");
+      return;
+    }
+    setArtSearching(true);
+    setArtError(null);
+    setArtSearchedOnce(true);
+    try {
+      const results = await api.searchRecompilerArtwork(activeArtworkSource, trimmed, 18);
+      setArtResults(results);
+    } catch (err) {
+      setArtResults([]);
+      setArtError(String(err));
+    } finally {
+      setArtSearching(false);
+    }
+  };
+
   const showAdvanced = showAdvancedGlobal || showAdvancedLocal;
   const isSwitchNspSelected = Boolean(
     activeTool?.platform === "Switch" &&
@@ -607,6 +661,151 @@ export const RecompilersView: React.FC<RecompilersViewProps> = ({
                   );
                 })}
               </div>
+
+              {/* Steam Game Title & Artwork Picker */}
+              {activeArtworkSource && (
+                <div className="space-y-3 rounded-lg border border-neutral-200 bg-neutral-50/70 p-4 dark:border-neutral-800 dark:bg-neutral-900/50">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <ImageIcon className="h-4 w-4 text-neutral-500 dark:text-neutral-400" />
+                      <span className="text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+                        Steam Game Title &amp; Artwork
+                      </span>
+                    </div>
+                    <span className="rounded bg-neutral-200/80 px-2 py-0.5 text-[11px] font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
+                      {activeArtworkSource.label}
+                    </span>
+                  </div>
+
+                  {activeTarget && (
+                    <div className="flex items-center gap-3 rounded-lg border border-blue-500/40 bg-white p-2.5 dark:border-blue-500/40 dark:bg-[#16181d]">
+                      {activeTarget.cover_art ? (
+                        <img
+                          src={activeTarget.cover_art}
+                          alt={activeTarget.game_name || "Selected cover art"}
+                          className="h-16 w-12 shrink-0 rounded border border-neutral-200 object-cover dark:border-neutral-700"
+                        />
+                      ) : (
+                        <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded border border-neutral-200 bg-neutral-100 text-neutral-400 dark:border-neutral-700 dark:bg-neutral-800">
+                          <ImageIcon className="h-4 w-4" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <label
+                          htmlFor={`steam-title-${activeTool.id}`}
+                          className="block text-[11px] font-medium text-neutral-500 dark:text-neutral-400"
+                        >
+                          Steam shortcut name (used when adding output to Steam)
+                        </label>
+                        <input
+                          id={`steam-title-${activeTool.id}`}
+                          value={activeTarget.game_name || ""}
+                          onChange={(e) =>
+                            onUpdateTarget(activeTool.id, {
+                              ...activeTarget,
+                              game_name: e.target.value,
+                            })
+                          }
+                          placeholder="Game title for Steam"
+                          className="w-full rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-xs font-medium text-neutral-900 focus:border-blue-600 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateTarget(activeTool.id, null)}
+                        title="Clear selected game artwork"
+                        className="rounded-md p-1.5 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex gap-2">
+                    <input
+                      value={artQuery}
+                      onChange={(e) => setArtQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleSearchArtwork();
+                        }
+                      }}
+                      placeholder={`Search ${activeTool.platform} games for Steam cover art...`}
+                      className="flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-blue-600 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:placeholder:text-neutral-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={artSearching}
+                      onClick={handleSearchArtwork}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                    >
+                      {artSearching ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Search className="h-3.5 w-3.5" />
+                      )}
+                      {artSearching ? "Searching..." : "Search"}
+                    </button>
+                  </div>
+
+                  {artError && (
+                    <p className="text-xs text-red-600 dark:text-red-400">{artError}</p>
+                  )}
+
+                  {artResults.length > 0 && (
+                    <div className="bp-scroll grid max-h-56 grid-cols-2 gap-2 overflow-y-auto pr-1 sm:grid-cols-3">
+                      {artResults.map((item) => {
+                        const isSelected = activeTarget?.cover_art === item.cover_url;
+                        return (
+                          <button
+                            key={`${item.id}-${item.cover_url}`}
+                            type="button"
+                            onClick={() =>
+                              onUpdateTarget(activeTool.id, {
+                                game_name: item.title,
+                                cover_art: item.cover_url,
+                                wide_art: item.wide_url ?? null,
+                                hero_art: item.hero_url ?? null,
+                                logo_art: item.logo_url ?? null,
+                                icon: item.icon_url ?? null,
+                              })
+                            }
+                            className={`flex items-center gap-2.5 rounded-lg border p-2 text-left transition ${
+                              isSelected
+                                ? "border-blue-600 bg-blue-50/50 dark:border-blue-500 dark:bg-blue-950/30"
+                                : "border-neutral-200 bg-white hover:border-neutral-300 dark:border-neutral-800 dark:bg-[#16181d] dark:hover:border-neutral-700"
+                            }`}
+                          >
+                            <img
+                              src={item.cover_url}
+                              alt={item.title}
+                              loading="lazy"
+                              className="h-12 w-9 shrink-0 rounded border border-neutral-200 bg-neutral-100 object-cover dark:border-neutral-700 dark:bg-neutral-800"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="line-clamp-2 text-xs font-medium text-neutral-900 dark:text-neutral-100">
+                                {item.title}
+                              </div>
+                              {item.subtitle && (
+                                <div className="truncate text-[10px] text-neutral-500 dark:text-neutral-400">
+                                  {item.subtitle}
+                                </div>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {!artSearching && artSearchedOnce && !artError && artResults.length === 0 && (
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                      No matching titles found in {activeArtworkSource.label}. Try a shorter title or different spelling.
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Progressive Disclosure for Advanced Options (hidden by default) */}
               <div className="rounded-lg border border-neutral-200 bg-neutral-50/70 dark:border-neutral-800 dark:bg-neutral-900/50">
