@@ -480,7 +480,7 @@ pub fn build_auto_install_prelude(
             .map(|p| p.debian.join(" "))
             .unwrap_or_default();
 
-        lines.push(format!("if ! ({cond}); then"));
+        lines.push(format!("if ! ( {cond} ); then"));
         lines.push(format!(
             "  echo '  [missing] {} ({})'",
             def.label.replace('\'', ""),
@@ -519,6 +519,9 @@ pub fn build_auto_install_prelude(
     lines.push("  elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then".to_string());
     lines.push("    echo \"==> Installing missing packages via sudo: $HC_INSTALL_CMD\"".to_string());
     lines.push("    sudo sh -c \"$HC_INSTALL_CMD\"".to_string());
+    lines.push("  elif command -v pkexec >/dev/null 2>&1 && ( [ -n \"${DISPLAY:-}\" ] || [ -n \"${WAYLAND_DISPLAY:-}\" ] ); then".to_string());
+    lines.push("    echo \"==> Requesting permission to install missing packages: $HC_INSTALL_CMD\"".to_string());
+    lines.push("    pkexec sh -c \"$HC_INSTALL_CMD\"".to_string());
     lines.push("  else".to_string());
     lines.push("    echo \"==> Missing system packages detected. Install them with: sudo $HC_INSTALL_CMD\" >&2".to_string());
     lines.push("  fi".to_string());
