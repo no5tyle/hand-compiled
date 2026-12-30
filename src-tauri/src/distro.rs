@@ -317,6 +317,36 @@ pub fn detect_hardware_profile(
     }
 }
 
+pub fn is_big_picture_env_vars(
+    gamescope_wayland: Option<&str>,
+    steam_gamepad_ui: Option<&str>,
+    steam_tenfoot: Option<&str>,
+    steam_deck: Option<&str>,
+    xdg_current_desktop: Option<&str>,
+) -> bool {
+    let truthy = |v: Option<&str>| matches!(v, Some(s) if !s.trim().is_empty() && s.trim() != "0");
+    if truthy(gamescope_wayland)
+        || truthy(steam_gamepad_ui)
+        || truthy(steam_tenfoot)
+        || truthy(steam_deck)
+    {
+        return true;
+    }
+    xdg_current_desktop
+        .map(|s| s.to_lowercase().contains("gamescope"))
+        .unwrap_or(false)
+}
+
+pub fn is_big_picture_or_gaming_mode() -> bool {
+    is_big_picture_env_vars(
+        std::env::var("GAMESCOPE_WAYLAND_DISPLAY").ok().as_deref(),
+        std::env::var("SteamGamepadUI").ok().as_deref(),
+        std::env::var("SteamTenfoot").ok().as_deref(),
+        std::env::var("STEAM_DECK").ok().as_deref(),
+        std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
+    )
+}
+
 pub fn detect_environment(configured_container: &str) -> SystemEnvironment {
     let os_release_raw = fs::read_to_string("/etc/os-release")
         .or_else(|_| fs::read_to_string("/usr/lib/os-release"))
@@ -349,9 +379,8 @@ pub fn detect_environment(configured_container: &str) -> SystemEnvironment {
 
     let (has_distrobox, distrobox_containers) = list_distrobox_containers();
 
-    let is_steam_gaming_mode = std::env::var("SteamOS").is_ok()
-        || std::env::var("GAMESCOPE_WAYLAND_DISPLAY").is_ok()
-        || std::env::var("STEAM_DECK").is_ok();
+    let is_steam_gaming_mode =
+        is_big_picture_or_gaming_mode() || std::env::var("SteamOS").is_ok();
 
     let product_name = fs::read_to_string("/sys/devices/virtual/dmi/id/product_name").ok();
     let board_name = fs::read_to_string("/sys/devices/virtual/dmi/id/board_name").ok();
@@ -486,5 +515,16 @@ a1b2c3d4e5f6 | recomp-dev           | Up 2 hours         | ghcr.io/ublue-os/arch
                 .as_deref(),
             Some("/usr/bin:/bin")
         );
+    }
+
+    #[test]
+    fn detects_big_picture_and_gamescope_env_vars() {
+        assert!(!is_big_picture_env_vars(None, None, None, None, Some("KDE")));
+        assert!(!is_big_picture_env_vars(Some(""), Some("0"), Some("0"), Some(""), Some("GNOME")));
+        assert!(is_big_picture_env_vars(Some("gamescope-0"), None, None, None, None));
+        assert!(is_big_picture_env_vars(None, Some("1"), None, None, None));
+        assert!(is_big_picture_env_vars(None, None, Some("1"), None, None));
+        assert!(is_big_picture_env_vars(None, None, None, Some("1"), None));
+        assert!(is_big_picture_env_vars(None, None, None, None, Some("gamescope")));
     }
 }

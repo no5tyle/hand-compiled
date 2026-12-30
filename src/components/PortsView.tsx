@@ -32,6 +32,10 @@ interface PortsViewProps {
   mmapStatus: MmapStatus | null;
   focusedIndex: number;
   onFocusIndex: (idx: number) => void;
+  isCompact: boolean;
+  showDetail: boolean;
+  onSetShowDetail: (show: boolean) => void;
+  detailContainerRef?: React.RefObject<HTMLDivElement | null>;
   selectedPlatform: string;
   onSelectPlatform: (platform: string) => void;
   syncingCatalog: boolean;
@@ -78,6 +82,10 @@ export const PortsView: React.FC<PortsViewProps> = ({
   mmapStatus,
   focusedIndex,
   onFocusIndex,
+  isCompact,
+  showDetail,
+  onSetShowDetail,
+  detailContainerRef,
   selectedPlatform,
   onSelectPlatform,
   syncingCatalog,
@@ -97,7 +105,6 @@ export const PortsView: React.FC<PortsViewProps> = ({
     null
   );
   const [moveAssets, setMoveAssets] = useState<boolean>(false);
-  const [mobileShowDetail, setMobileShowDetail] = useState<boolean>(false);
   const [suggestedByField, setSuggestedByField] = useState<
     Record<string, ScaffoldedEntry[]>
   >({});
@@ -290,7 +297,8 @@ export const PortsView: React.FC<PortsViewProps> = ({
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-hidden">
-      {/* Filter & Catalog Sync Bar */}
+      {/* Filter & Catalog Sync Bar (hidden in compact detail view for full-screen install UX) */}
+      {!(isCompact && showDetail) && (
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {availablePlatforms.map((platform) => {
@@ -325,36 +333,42 @@ export const PortsView: React.FC<PortsViewProps> = ({
           {syncingCatalog ? "Syncing..." : "Refresh Catalog"}
         </button>
       </div>
+      )}
 
-      {/* Master-Detail Layout (two views on handheld/small screens) */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 lg:grid-cols-12">
+      {/* Master-Detail Layout (strictly two views on handheld/compact screens) */}
+      <div
+        className={`grid min-h-0 flex-1 gap-5 ${
+          isCompact ? "grid-cols-1" : "grid-cols-12"
+        }`}
+      >
         {/* Left List (Browse View) */}
-        <div
-          className={`bp-scroll -m-1 flex-col gap-2 overflow-y-auto p-1 lg:col-span-4 lg:flex ${
-            mobileShowDetail ? "hidden" : "flex"
-          }`}
-        >
-          {filteredPorts.map((port, idx) => {
-            const focused = idx === safeIndex;
-            const isInstalled = installedById.has(port.id);
-            const portScore = scores?.ports[port.id];
-            return (
-              <button
-                key={port.id}
-                ref={(el) => {
-                  listRefs.current[idx] = el;
-                }}
-                type="button"
-                onClick={() => {
-                  onFocusIndex(idx);
-                  setMobileShowDetail(true);
-                }}
-                className={`w-full rounded-xl border px-4 py-3 text-left transition ${
-                  focused
-                    ? "bp-focus border-blue-600 bg-white dark:border-blue-500 dark:bg-[#1b1e24]"
-                    : "border-neutral-200 bg-white hover:border-neutral-300 dark:border-neutral-800 dark:bg-[#16181d] dark:hover:border-neutral-700"
-                }`}
-              >
+        {(!isCompact || !showDetail) && (
+          <div
+            className={`bp-scroll -m-1 flex min-h-0 flex-col gap-2 overflow-y-auto p-1 ${
+              isCompact ? "col-span-1" : "col-span-4"
+            }`}
+          >
+            {filteredPorts.map((port, idx) => {
+              const focused = idx === safeIndex;
+              const isInstalled = installedById.has(port.id);
+              const portScore = scores?.ports[port.id];
+              return (
+                <button
+                  key={port.id}
+                  ref={(el) => {
+                    listRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  onClick={() => {
+                    onFocusIndex(idx);
+                    if (isCompact) onSetShowDetail(true);
+                  }}
+                  className={`w-full rounded-xl border px-4 py-3 text-left transition ${
+                    focused
+                      ? "bp-focus border-blue-600 bg-white dark:border-blue-500 dark:bg-[#1b1e24]"
+                      : "border-neutral-200 bg-white hover:border-neutral-300 dark:border-neutral-800 dark:bg-[#16181d] dark:hover:border-neutral-700"
+                  }`}
+                >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2.5">
                     {port.cover_art && (
@@ -401,19 +415,22 @@ export const PortsView: React.FC<PortsViewProps> = ({
               </button>
             );
           })}
-        </div>
+          </div>
+        )}
 
         {/* Right Detail Panel (Install View) */}
+        {(!isCompact || showDetail) && (
         <div
-          className={`bp-scroll flex-col overflow-y-auto rounded-xl border border-neutral-200 bg-white p-4 sm:p-6 dark:border-neutral-800 dark:bg-[#16181d] lg:col-span-8 lg:flex ${
-            mobileShowDetail ? "flex" : "hidden"
+          ref={detailContainerRef}
+          className={`bp-scroll flex min-h-0 flex-col overflow-y-auto rounded-xl border border-neutral-200 bg-white p-4 sm:p-6 dark:border-neutral-800 dark:bg-[#16181d] ${
+            isCompact ? "col-span-1" : "col-span-8"
           }`}
         >
-          {activePort && (
+          {isCompact && activePort && (
             <button
               type="button"
-              onClick={() => setMobileShowDetail(false)}
-              className="mb-3 inline-flex w-fit items-center gap-1.5 rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700 lg:hidden"
+              onClick={() => onSetShowDetail(false)}
+              className="mb-3 inline-flex w-fit items-center gap-1.5 rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               Back to Ports
@@ -950,6 +967,7 @@ export const PortsView: React.FC<PortsViewProps> = ({
               <div className="mt-auto flex flex-wrap items-center gap-2.5 pt-2">
                 <button
                   type="button"
+                  data-ports-install="true"
                   onClick={() => {
                     const missing = activeRequiredFiles.filter(
                       (rf) => rf.required && !(activePortFiles[rf.id] || "").trim()
@@ -1001,6 +1019,7 @@ export const PortsView: React.FC<PortsViewProps> = ({
             </div>
           )}
         </div>
+        )}
       </div>
     </div>
   );
