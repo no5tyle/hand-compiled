@@ -29,7 +29,91 @@ use crate::runner::{
 #[derive(Debug, Deserialize)]
 struct GithubRelease {
     tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
     assets: Vec<GithubAsset>,
+}
+
+fn pick_preferred_release<'a>(
+    releases: &'a [GithubRelease],
+    pattern: &str,
+) -> Result<&'a GithubRelease, String> {
+    let candidates: Vec<&GithubRelease> = releases
+        .iter()
+        .filter(|r| !r.draft)
+        .filter(|r| {
+            let pairs: Vec<(String, String)> = r
+                .assets
+                .iter()
+                .map(|a| (a.name.clone(), a.browser_download_url.clone()))
+                .collect();
+            select_matching_asset(&pairs, pattern).is_ok()
+        })
+        .collect();
+
+    if let Some(stable) = candidates.iter().find(|r| !r.prerelease) {
+        return Ok(*stable);
+    }
+    if let Some(versioned) = candidates
+        .iter()
+        .find(|r| !r.tag_name.eq_ignore_ascii_case("nightly"))
+    {
+        return Ok(*versioned);
+    }
+    candidates
+        .first()
+        .copied()
+        .ok_or_else(|| format!("No GitHub release contained an asset matching '{pattern}'."))
+}
+
+async fn fetch_preferred_release(
+    client: &reqwest::Client,
+    slug: &str,
+    pattern: &str,
+) -> Result<GithubRelease, String> {
+    let latest_resp = client
+        .get(format!("https://api.github.com/repos/{slug}/releases/latest"))
+        .send()
+        .await
+        .map_err(|e| format!("GitHub API request failed: {e}"))?;
+
+    if latest_resp.status().is_success() {
+        let release: GithubRelease = latest_resp
+            .json()
+            .await
+            .map_err(|e| format!("Failed to parse GitHub release JSON: {e}"))?;
+        let pairs: Vec<(String, String)> = release
+            .assets
+            .iter()
+            .map(|a| (a.name.clone(), a.browser_download_url.clone()))
+            .collect();
+        if select_matching_asset(&pairs, pattern).is_ok() {
+            return Ok(release);
+        }
+    } else if latest_resp.status() != reqwest::StatusCode::NOT_FOUND {
+        return Err(format!("GitHub API error: {}", latest_resp.status()));
+    }
+
+    let releases: Vec<GithubRelease> = client
+        .get(format!(
+            "https://api.github.com/repos/{slug}/releases?per_page=10"
+        ))
+        .send()
+        .await
+        .map_err(|e| format!("GitHub API releases fallback failed: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("GitHub API releases fallback error: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Failed to parse GitHub releases JSON: {e}"))?;
+
+    let chosen_tag = pick_preferred_release(&releases, pattern)?.tag_name.clone();
+    releases
+        .into_iter()
+        .find(|r| r.tag_name == chosen_tag)
+        .ok_or_else(|| format!("No GitHub release contained an asset matching '{pattern}'."))
 }
 
 #[derive(Debug, Deserialize)]
@@ -495,16 +579,7 @@ async fn run_port_install_pipeline(
                 .build()
                 .map_err(|e| format!("HTTP client error: {e}"))?;
 
-            let release: GithubRelease = client
-                .get(format!("https://api.github.com/repos/{slug}/releases/latest"))
-                .send()
-                .await
-                .map_err(|e| format!("GitHub API request failed: {e}"))?
-                .error_for_status()
-                .map_err(|e| format!("GitHub API error: {e}"))?
-                .json()
-                .await
-                .map_err(|e| format!("Failed to parse GitHub release JSON: {e}"))?;
+            let release = fetch_preferred_release(&client, &slug, pattern).await?;
 
             let asset_pairs: Vec<(String, String)> = release
                 .assets
@@ -767,5 +842,28 @@ mod tests {
         .unwrap();
         assert_eq!(manifest.version, "1.2.2");
         assert!(dir.path().join("recomplauncher.json").exists());
+    }
+
+    #[test]
+    fn prefers_versioned_prerelease_over_nightly_and_skips_drafts() {
+        let mk = |tag: &str, draft: bool, prerelease: bool, asset: &str| GithubRelease {
+            tag_name: tag.to_string(),
+            draft,
+            prerelease,
+            assets: vec![GithubAsset {
+                name: asset.to_string(),
+                browser_download_url: format!("https://example.com/{asset}"),
+                size: 100,
+            }],
+        };
+
+        let releases = vec![
+            mk("v0.8.0-draft", true, true, "Savage_Wind-0.8.0-x86_64.AppImage"),
+            mk("nightly", false, true, "Savage_Wind-nightly-x86_64.AppImage"),
+            mk("v0.7.3-beta.1", false, true, "Savage_Wind-0.7.3-beta.1-x86_64.AppImage"),
+        ];
+
+        let picked = pick_preferred_release(&releases, r"x86_64\.AppImage$").unwrap();
+        assert_eq!(picked.tag_name, "v0.7.3-beta.1");
     }
 }
