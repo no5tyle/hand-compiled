@@ -148,6 +148,76 @@ pub fn sanitize_log_line_for_pr(line: &str, home_dir: Option<&str>) -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScaffoldedEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size_bytes: u64,
+}
+
+/// Lists immediate files or folders inside a scaffolded directory token (e.g. `$ROMS/xbox`,
+/// `$ROMS/switch`, `$KEYS`, `$FIRMWARE/switch`) so handheld users can pick assets in-app
+/// without opening an OS file browser. Skips hidden files and macOS `._*` AppleDouble junk.
+pub fn list_scaffolded_entries(
+    token: &str,
+    kind: &str,
+    extensions: &[String],
+    dirs: &ScaffoldedDirectories,
+) -> Vec<ScaffoldedEntry> {
+    let target = resolve_folder_token(token, dirs);
+    let Ok(rd) = fs::read_dir(&target) else {
+        return Vec::new();
+    };
+    let lower_exts: Vec<String> = extensions
+        .iter()
+        .map(|e| e.trim().trim_start_matches('.').to_lowercase())
+        .filter(|e| !e.is_empty())
+        .collect();
+    let want_dir = kind.eq_ignore_ascii_case("directory");
+    let want_any = kind.eq_ignore_ascii_case("any");
+
+    let mut out = Vec::new();
+    for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name.starts_with("._") {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        let is_dir = meta.is_dir();
+        if want_dir && !is_dir {
+            continue;
+        }
+        if !want_dir && !want_any && is_dir {
+            continue;
+        }
+        if !is_dir && !lower_exts.is_empty() {
+            let ext_ok = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| lower_exts.iter().any(|w| w == &e.to_lowercase()));
+            if !ext_ok {
+                continue;
+            }
+        }
+        out.push(ScaffoldedEntry {
+            name,
+            path: path.to_string_lossy().to_string(),
+            is_dir,
+            size_bytes: if is_dir { 0 } else { meta.len() },
+        });
+    }
+    out.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    out
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExportedLogResult {
     pub file_path: String,
     pub line_count: usize,
@@ -420,5 +490,30 @@ mod tests {
         assert!(saved.contains("# Linux Distro: Bazzite (immutable=true)"));
         assert!(saved.contains("REDACTED"));
         assert!(saved.contains("Build succeeded."));
+    }
+
+    #[test]
+    fn lists_scaffolded_entries_filtered_by_kind_and_extension() {
+        let tmp = tempdir().unwrap();
+        let dirs = scaffold_user_directories(tmp.path().to_str().unwrap()).unwrap();
+        let xbox_dir = Path::new(&dirs.roms).join("xbox");
+        fs::create_dir_all(&xbox_dir).unwrap();
+        fs::write(xbox_dir.join("Halo.iso"), b"iso").unwrap();
+        fs::write(xbox_dir.join("._Halo.iso"), b"junk").unwrap();
+        fs::write(xbox_dir.join("readme.txt"), b"txt").unwrap();
+        fs::create_dir_all(xbox_dir.join("ExtractedDisc")).unwrap();
+
+        let isos = list_scaffolded_entries("$ROMS/xbox", "file", &["iso".into()], &dirs);
+        assert_eq!(isos.len(), 1);
+        assert_eq!(isos[0].name, "Halo.iso");
+
+        let folders = list_scaffolded_entries("$ROMS/xbox", "directory", &[], &dirs);
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].name, "ExtractedDisc");
+
+        let both = list_scaffolded_entries("$ROMS/xbox", "any", &["iso".into()], &dirs);
+        assert_eq!(both.len(), 2);
+        assert!(both[0].is_dir);
+        assert_eq!(both[1].name, "Halo.iso");
     }
 }

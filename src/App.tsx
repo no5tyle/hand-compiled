@@ -82,6 +82,15 @@ export default function App() {
   const [libraryFocus, setLibraryFocus] = useState(0);
   const [portFocus, setPortFocus] = useState(0);
   const [recompilerFocus, setRecompilerFocus] = useState(0);
+  const [portsShowDetail, setPortsShowDetail] = useState(false);
+  const [isNarrowViewport, setIsNarrowViewport] = useState(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia("(max-width: 1320px)").matches
+      : false
+  );
+  const portsDetailRef = React.useRef<HTMLDivElement | null>(null);
+  const [settingsPane, setSettingsPane] = useState<"nav" | "content">("nav");
+  const settingsContentRef = React.useRef<HTMLDivElement | null>(null);
 
   const [toolInputs, setToolInputs] = useState<
     Record<string, Record<string, string>>
@@ -136,6 +145,107 @@ export default function App() {
     return () => mq.removeEventListener("change", apply);
   }, [config?.theme]);
 
+  // Track compact/handheld viewport width (covers Steam Deck 1280x800 and 1120x700)
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 1320px)");
+    const sync = () => setIsNarrowViewport(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  const isCompact = useMemo(() => {
+    const hw = env?.hardware_profile ?? "";
+    const isHandheldHw = /steam deck|rog ally|legion go|handheld/i.test(hw);
+    return isNarrowViewport || Boolean(env?.is_steam_gaming_mode) || isHandheldHw;
+  }, [env?.hardware_profile, env?.is_steam_gaming_mode, isNarrowViewport]);
+
+  // Touch drag-to-scroll fallback for Linux WebKitGTK / Gamescope touch emulation
+  useEffect(() => {
+    let activeEl: HTMLElement | null = null;
+    let startY = 0;
+    let startScrollTop = 0;
+    let dragging = false;
+    let movedNative = false;
+    let lastObservedScrollTop = 0;
+    let suppressClickUntil = 0;
+
+    const findScrollable = (target: EventTarget | null): HTMLElement | null => {
+      let node = target instanceof HTMLElement ? target : null;
+      while (node) {
+        if (
+          node.classList.contains("bp-scroll") &&
+          node.scrollHeight > node.clientHeight + 2
+        ) {
+          return node;
+        }
+        node = node.parentElement;
+      }
+      return null;
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType !== "touch") return;
+      const el = findScrollable(e.target);
+      if (!el) return;
+      activeEl = el;
+      startY = e.clientY;
+      startScrollTop = el.scrollTop;
+      lastObservedScrollTop = el.scrollTop;
+      dragging = false;
+      movedNative = false;
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!activeEl || e.pointerType !== "touch") return;
+      const dy = e.clientY - startY;
+      if (!dragging && Math.abs(dy) > 8) {
+        dragging = true;
+      }
+      if (dragging) {
+        // If native touch scrolling already moved scrollTop, don't double-scroll
+        if (activeEl.scrollTop !== lastObservedScrollTop) {
+          movedNative = true;
+          lastObservedScrollTop = activeEl.scrollTop;
+          return;
+        }
+        if (!movedNative) {
+          activeEl.scrollTop = startScrollTop - dy;
+          lastObservedScrollTop = activeEl.scrollTop;
+        }
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerType !== "touch") return;
+      if (dragging) {
+        suppressClickUntil = performance.now() + 260;
+      }
+      activeEl = null;
+      dragging = false;
+    };
+
+    const onClickCapture = (e: MouseEvent) => {
+      if (performance.now() < suppressClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+
+    window.addEventListener("pointerdown", onPointerDown, { passive: true });
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("pointerup", onPointerUp, { passive: true });
+    window.addEventListener("pointercancel", onPointerUp, { passive: true });
+    window.addEventListener("click", onClickCapture, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+      window.removeEventListener("click", onClickCapture, true);
+    };
+  }, []);
+
   const standaloneGames = useMemo(
     () => library.filter((m) => m.mode === "standalone"),
     [library]
@@ -155,6 +265,9 @@ export default function App() {
   useEffect(() => {
     if (activeTab === "recompilers" && cliRecompilers.length === 0) {
       setActiveTab("ports");
+    }
+    if (activeTab !== "settings") {
+      setSettingsPane("nav");
     }
   }, [activeTab, cliRecompilers.length]);
   const filteredRecompilers = useMemo(
@@ -761,6 +874,70 @@ export default function App() {
           }
         }
       } else if (activeTab === "ports") {
+        if (isCompact && portsShowDetail) {
+          const panel = portsDetailRef.current;
+          if (action === "BACK") {
+            setPortsShowDetail(false);
+            return;
+          }
+          if (action === "SECONDARY") {
+            const installBtn = panel?.querySelector<HTMLButtonElement>(
+              "[data-ports-install='true']"
+            );
+            installBtn?.click();
+            return;
+          }
+          if (panel) {
+            const focusables = Array.from(
+              panel.querySelectorAll<HTMLElement>(
+                "button:not(:disabled), input:not(:disabled), a[href]"
+              )
+            ).filter((el) => el.offsetParent !== null);
+            if (action === "DOWN" || action === "RIGHT" || action === "UP" || action === "LEFT") {
+              if (focusables.length === 0) {
+                panel.scrollBy({
+                  top: action === "DOWN" || action === "RIGHT" ? 140 : -140,
+                  behavior: "smooth",
+                });
+                return;
+              }
+              const activeEl = document.activeElement as HTMLElement | null;
+              const currentIdx = activeEl ? focusables.indexOf(activeEl) : -1;
+              const delta = action === "DOWN" || action === "RIGHT" ? 1 : -1;
+              const nextIdx =
+                currentIdx === -1
+                  ? delta > 0
+                    ? 0
+                    : focusables.length - 1
+                  : (currentIdx + delta + focusables.length) % focusables.length;
+              const target = focusables[nextIdx];
+              if (activeEl && panel.contains(activeEl)) {
+                activeEl.classList.remove("bp-focus");
+              }
+              panel
+                .querySelectorAll(".bp-focus")
+                .forEach((el) => el.classList.remove("bp-focus"));
+              target.classList.add("bp-focus");
+              target.focus({ preventScroll: true });
+              target.scrollIntoView({ block: "nearest", behavior: "smooth" });
+              return;
+            }
+            if (action === "CONFIRM") {
+              const activeEl = document.activeElement as HTMLElement | null;
+              if (activeEl && panel.contains(activeEl)) {
+                activeEl.click();
+              } else {
+                const installBtn = panel.querySelector<HTMLButtonElement>(
+                  "[data-ports-install='true']"
+                );
+                installBtn?.click();
+              }
+              return;
+            }
+          }
+          return;
+        }
+
         const count = filteredPorts.length;
         if (count === 0) return;
         if (action === "DOWN" || action === "RIGHT") {
@@ -768,8 +945,21 @@ export default function App() {
         } else if (action === "UP" || action === "LEFT") {
           setPortFocus((i) => (i - 1 + count) % count);
         } else if (action === "CONFIRM") {
-          const port = filteredPorts[portFocus];
-          if (port) handleInstallPort(port);
+          if (isCompact) {
+            setPortsShowDetail(true);
+          } else {
+            const installBtn = portsDetailRef.current?.querySelector<HTMLButtonElement>(
+              "[data-ports-install='true']"
+            );
+            if (installBtn) {
+              installBtn.click();
+            } else {
+              const port = filteredPorts[portFocus];
+              if (port) handleInstallPort(port);
+            }
+          }
+        } else if (action === "SECONDARY" && isCompact) {
+          setPortsShowDetail(true);
         }
       } else if (activeTab === "recompilers") {
         const count = filteredRecompilers.length;
@@ -838,6 +1028,69 @@ export default function App() {
           setActiveTab("library");
         }
       } else if (activeTab === "settings") {
+        const panel = settingsContentRef.current;
+        const getFocusables = () =>
+          panel
+            ? Array.from(
+                panel.querySelectorAll<HTMLElement>(
+                  "button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]"
+                )
+              ).filter((el) => el.offsetParent !== null)
+            : [];
+
+        const clearContentFocus = () => {
+          panel
+            ?.querySelectorAll(".bp-focus")
+            .forEach((el) => el.classList.remove("bp-focus"));
+        };
+
+        const focusContentItem = (el: HTMLElement) => {
+          clearContentFocus();
+          el.classList.add("bp-focus");
+          el.focus({ preventScroll: true });
+          el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        };
+
+        if (settingsPane === "content") {
+          if (action === "LEFT" || action === "BACK") {
+            clearContentFocus();
+            (document.activeElement as HTMLElement | null)?.blur?.();
+            setSettingsPane("nav");
+            return;
+          }
+          const focusables = getFocusables();
+          if (action === "DOWN" || action === "UP") {
+            if (focusables.length === 0) {
+              panel?.scrollBy({
+                top: action === "DOWN" ? 140 : -140,
+                behavior: "smooth",
+              });
+              return;
+            }
+            const activeEl = document.activeElement as HTMLElement | null;
+            const currentIdx = activeEl ? focusables.indexOf(activeEl) : -1;
+            const delta = action === "DOWN" ? 1 : -1;
+            const nextIdx =
+              currentIdx === -1
+                ? delta > 0
+                  ? 0
+                  : focusables.length - 1
+                : (currentIdx + delta + focusables.length) % focusables.length;
+            focusContentItem(focusables[nextIdx]);
+            return;
+          }
+          if (action === "CONFIRM") {
+            const activeEl = document.activeElement as HTMLElement | null;
+            if (activeEl && panel?.contains(activeEl)) {
+              activeEl.click();
+            } else if (focusables.length > 0) {
+              focusContentItem(focusables[0]);
+            }
+            return;
+          }
+          return;
+        }
+
         const sections: SettingsSection[] = config?.show_advanced_settings
           ? ["general", "steam", "system", "advanced"]
           : ["general", "steam", "system"];
@@ -848,6 +1101,12 @@ export default function App() {
           setSettingsSection(
             sections[(idx - 1 + sections.length) % sections.length]
           );
+        } else if (action === "RIGHT" || action === "CONFIRM") {
+          setSettingsPane("content");
+          const focusables = getFocusables();
+          if (focusables.length > 0) {
+            focusContentItem(focusables[0]);
+          }
         }
       }
     },
@@ -858,6 +1117,8 @@ export default function App() {
       libraryFocus,
       filteredPorts,
       portFocus,
+      isCompact,
+      portsShowDetail,
       filteredRecompilers,
       recompilerFocus,
       toolInputs,
@@ -866,6 +1127,7 @@ export default function App() {
       lastFinished,
       config?.show_advanced_settings,
       settingsSection,
+      settingsPane,
       handleLaunchGame,
       handleInstallPort,
       handleRunRecompiler,
@@ -876,7 +1138,29 @@ export default function App() {
     ]
   );
 
-  const gamepad = useGamepad(handleGamepadAction);
+  const handleGamepadScroll = useCallback(
+    (deltaY: number) => {
+      if (activeTab === "ports" && portsDetailRef.current) {
+        portsDetailRef.current.scrollTop += deltaY;
+        return;
+      }
+      if (activeTab === "settings" && settingsContentRef.current) {
+        settingsContentRef.current.scrollTop += deltaY;
+        return;
+      }
+      const candidates = Array.from(
+        document.querySelectorAll<HTMLElement>("main .bp-scroll")
+      ).filter((el) => el.offsetParent !== null && el.scrollHeight > el.clientHeight + 2);
+      if (candidates.length > 0) {
+        candidates[candidates.length - 1].scrollTop += deltaY;
+      }
+    },
+    [activeTab]
+  );
+
+  const gamepad = useGamepad(handleGamepadAction, {
+    onScroll: handleGamepadScroll,
+  });
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-neutral-50 text-neutral-900 dark:bg-[#0e0f12] dark:text-neutral-100">
@@ -1085,6 +1369,10 @@ export default function App() {
             mmapStatus={mmap}
             focusedIndex={portFocus}
             onFocusIndex={setPortFocus}
+            isCompact={isCompact}
+            showDetail={portsShowDetail}
+            onSetShowDetail={setPortsShowDetail}
+            detailContainerRef={portsDetailRef}
             selectedPlatform={selectedPortPlatform}
             onSelectPlatform={setSelectedPortPlatform}
             syncingCatalog={syncingCatalog}
@@ -1219,7 +1507,21 @@ export default function App() {
         {activeTab === "settings" && (
           <SettingsView
             section={settingsSection}
-            onSelectSection={setSettingsSection}
+            onSelectSection={(sec) => {
+              settingsContentRef.current
+                ?.querySelectorAll(".bp-focus")
+                .forEach((el) => el.classList.remove("bp-focus"));
+              setSettingsSection(sec);
+            }}
+            contentContainerRef={settingsContentRef}
+            contentFocused={settingsPane === "content"}
+            onFocusContent={() => setSettingsPane("content")}
+            onFocusNav={() => {
+              settingsContentRef.current
+                ?.querySelectorAll(".bp-focus")
+                .forEach((el) => el.classList.remove("bp-focus"));
+              setSettingsPane("nav");
+            }}
             env={env}
             mmap={mmap}
             config={config}
@@ -1241,6 +1543,18 @@ export default function App() {
                 const dirs = await api.getUserDirectories();
                 setUserDirs(dirs);
                 notify(`Verified and scaffolded folders in ${dirs.root}.`, "success");
+              } catch (err) {
+                notify(String(err), "error");
+              }
+            }}
+            onAddSelfToSteam={async () => {
+              try {
+                const selfExe = await api.getSelfAppPath();
+                await handleInjectSteam({
+                  appName: "Hand Compiled",
+                  exePath: selfExe,
+                  tags: ["Tools"],
+                });
               } catch (err) {
                 notify(String(err), "error");
               }
@@ -1280,6 +1594,9 @@ export default function App() {
         gamepad={gamepad}
         activeTab={activeTab}
         hasActiveJob={isRunning}
+        isCompact={isCompact}
+        portsShowDetail={portsShowDetail}
+        settingsPane={settingsPane}
       />
     </div>
   );

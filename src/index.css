@@ -9,8 +9,14 @@
     width: 100%;
     margin: 0;
     padding: 0;
+    overscroll-behavior: none;
     font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  button,
+  a {
+    touch-action: manipulation;
   }
 
   html {
@@ -25,14 +31,26 @@
 }
 
 /* Crisp, flat focus indicator for gamepad & keyboard navigation — zero glow */
-.bp-focus {
+.bp-focus,
+button:focus-visible,
+a:focus-visible,
+input:focus-visible {
   outline: 2px solid #2563eb;
   outline-offset: 2px;
 }
 
-.dark .bp-focus {
+.dark .bp-focus,
+.dark button:focus-visible,
+.dark a:focus-visible,
+.dark input:focus-visible {
   outline: 2px solid #3b82f6;
   outline-offset: 2px;
+}
+
+.bp-scroll {
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .bp-scroll::-webkit-scrollbar {

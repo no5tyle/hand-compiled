@@ -10,6 +10,7 @@ import {
   HardDrive,
   Monitor,
   Moon,
+  PlusSquare,
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
@@ -32,6 +33,10 @@ import type {
 interface SettingsViewProps {
   section: SettingsSection;
   onSelectSection: (section: SettingsSection) => void;
+  contentContainerRef?: React.RefObject<HTMLDivElement | null>;
+  contentFocused?: boolean;
+  onFocusContent?: () => void;
+  onFocusNav?: () => void;
   env: SystemEnvironment | null;
   mmap: MmapStatus | null;
   config: LauncherConfig | null;
@@ -43,6 +48,7 @@ interface SettingsViewProps {
   onUpdateConfig: (next: LauncherConfig) => Promise<void>;
   onPickUserDataRoot: () => Promise<string | null>;
   onRescaffoldUserDirs: () => Promise<void>;
+  onAddSelfToSteam: () => Promise<void>;
   appVersion: string;
   updateChannels: UpdateChannelOption[];
   loadingChannels: boolean;
@@ -107,6 +113,10 @@ function Switch({
 export const SettingsView: React.FC<SettingsViewProps> = ({
   section,
   onSelectSection,
+  contentContainerRef,
+  contentFocused = false,
+  onFocusContent,
+  onFocusNav,
   env,
   mmap,
   config,
@@ -118,6 +128,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdateConfig,
   onPickUserDataRoot,
   onRescaffoldUserDirs,
+  onAddSelfToSteam,
   appVersion,
   updateChannels,
   loadingChannels,
@@ -185,7 +196,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   return (
     <div className="grid h-full grid-cols-1 gap-6 overflow-hidden lg:grid-cols-12">
       {/* Settings Sidebar */}
-      <aside className="flex flex-col justify-between rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-[#16181d] lg:col-span-3">
+      <aside
+        onMouseDown={() => onFocusNav?.()}
+        className={`flex min-h-0 flex-col justify-between rounded-xl border bg-white p-3 dark:bg-[#16181d] lg:col-span-3 ${
+          !contentFocused
+            ? "border-blue-600/60 dark:border-blue-500/60"
+            : "border-neutral-200 dark:border-neutral-800"
+        }`}
+      >
         <nav className="space-y-1">
           {navItems.map((item) => {
             const active = effectiveSection === item.id;
@@ -193,7 +211,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => onSelectSection(item.id)}
+                onClick={() => {
+                  onSelectSection(item.id);
+                  onFocusNav?.();
+                }}
                 className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition ${
                   active
                     ? "bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900"
@@ -242,7 +263,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </aside>
 
       {/* Active Settings Pane */}
-      <div className="bp-scroll overflow-y-auto rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-[#16181d] lg:col-span-9">
+      <div
+        ref={contentContainerRef}
+        onMouseDown={() => onFocusContent?.()}
+        className={`bp-scroll min-h-0 overflow-y-auto rounded-xl border bg-white p-6 dark:bg-[#16181d] lg:col-span-9 ${
+          contentFocused
+            ? "border-blue-600/60 dark:border-blue-500/60"
+            : "border-neutral-200 dark:border-neutral-800"
+        }`}
+      >
         {effectiveSection === "general" && config && (
           <div className="max-w-2xl space-y-6">
             <div>
@@ -762,6 +791,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <p className="pt-1 text-xs text-neutral-500 dark:text-neutral-400">
                 A backup copy (<code className="font-mono">shortcuts.vdf.bak</code>) is saved automatically before updating. Restart Steam or return to Gaming Mode after adding a title.
               </p>
+
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={onAddSelfToSteam}
+                  className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 bg-white px-3.5 py-2 text-xs font-medium text-neutral-800 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700"
+                >
+                  <PlusSquare className="h-3.5 w-3.5" />
+                  Add Hand Compiled to Steam
+                </button>
+              </div>
             </div>
 
             {/* SteamGridDB Artwork Integration */}

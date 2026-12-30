@@ -16,7 +16,7 @@ pub mod updater;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex;
 
 use crate::catalog::{
@@ -29,7 +29,7 @@ use crate::deps::{
     analyze_logs_for_missing_deps, run_dependency_preflight, DependencyDefinition,
     DependencyPreflightReport, LogDependencyHint,
 };
-use crate::distro::{detect_environment, SystemEnvironment};
+use crate::distro::{detect_environment, is_big_picture_or_gaming_mode, SystemEnvironment};
 use crate::installer::{check_all_tools_status, install_or_update_tool, ToolInstallStatus};
 use crate::manifest::{
     load_library, parse_manifest_file, save_library, upsert_manifest_in_vec, ArtworkSource,
@@ -460,6 +460,47 @@ async fn inject_steam_shortcut(
 }
 
 #[tauri::command]
+async fn list_scaffolded_entries_cmd(
+    state: State<'_, AppState>,
+    default_dir: String,
+    kind: String,
+    extensions: Option<Vec<String>>,
+) -> Result<Vec<crate::storage::ScaffoldedEntry>, String> {
+    let cfg = state.config.lock().await.clone();
+    let root = PathBuf::from(shellexpand::tilde(&cfg.user_data_root).into_owned());
+    let dirs = scaffold_user_directories(&cfg.user_data_root).unwrap_or_else(|_| ScaffoldedDirectories {
+        root: root.to_string_lossy().to_string(),
+        roms: root.join("roms").to_string_lossy().to_string(),
+        bios: root.join("bios").to_string_lossy().to_string(),
+        keys: root.join("keys").to_string_lossy().to_string(),
+        firmware: root.join("firmware").to_string_lossy().to_string(),
+        saves: root.join("saves").to_string_lossy().to_string(),
+        mods: root.join("mods").to_string_lossy().to_string(),
+        logs: root.join("logs").to_string_lossy().to_string(),
+        tokens: HashMap::new(),
+    });
+    Ok(crate::storage::list_scaffolded_entries(
+        &default_dir,
+        &kind,
+        &extensions.unwrap_or_default(),
+        &dirs,
+    ))
+}
+
+#[tauri::command]
+fn get_self_app_path() -> Result<String, String> {
+    if let Ok(appimage) = std::env::var("APPIMAGE") {
+        let trimmed = appimage.trim();
+        if !trimmed.is_empty() && PathBuf::from(trimmed).exists() {
+            return Ok(trimmed.to_string());
+        }
+    }
+    std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .map_err(|e| format!("Failed to locate Hand Compiled executable: {e}"))
+}
+
+#[tauri::command]
 async fn search_recompiler_artwork(
     state: State<'_, AppState>,
     source: ArtworkSource,
@@ -575,6 +616,8 @@ async fn relaunch_app(app: AppHandle) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let initial_config = load_config();
+    let start_fullscreen =
+        initial_config.big_picture_fullscreen || is_big_picture_or_gaming_mode();
     // Automatically scaffold ~/HandCompiled/{roms,bios,keys,firmware,saves,mods} on first launch/install
     let _ = scaffold_user_directories(&initial_config.user_data_root);
     let state = AppState {
@@ -584,6 +627,15 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            if start_fullscreen {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.maximize();
+                    let _ = window.set_fullscreen(true);
+                }
+            }
+            Ok(())
+        })
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             get_config,
@@ -615,6 +667,8 @@ pub fn run() {
             fix_mmap_min_addr,
             get_steam_profiles,
             inject_steam_shortcut,
+            list_scaffolded_entries_cmd,
+            get_self_app_path,
             search_recompiler_artwork,
             fetch_game_artwork,
             get_app_version,

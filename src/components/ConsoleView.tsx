@@ -229,7 +229,17 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
               return (
                 <div key={`${entry.timestamp}-${idx}`} className="flex gap-3">
                   <span className="shrink-0 select-none text-neutral-400 dark:text-neutral-600">
-                    {entry.timestamp.slice(11, 19)}
+                    {(() => {
+                      const d = new Date(entry.timestamp);
+                      return Number.isNaN(d.getTime())
+                        ? entry.timestamp.slice(11, 19)
+                        : d.toLocaleTimeString([], {
+                            hour12: false,
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            second: "2-digit",
+                          });
+                    })()}
                   </span>
                   <span className="w-12 shrink-0 select-none text-[10px] font-semibold uppercase tracking-wide text-neutral-400 dark:text-neutral-500 pt-0.5">
                     {entry.stream}

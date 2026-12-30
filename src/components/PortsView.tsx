@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
   Download,
   ExternalLink,
   FileArchive,
+  Folder,
   FolderSearch,
   KeyRound,
   Play,
@@ -16,6 +18,7 @@ import type {
   MmapStatus,
   PortRequiredFile,
   RecompManifest,
+  ScaffoldedEntry,
   ScoresCatalog,
   SystemEnvironment,
 } from "../types";
@@ -29,6 +32,10 @@ interface PortsViewProps {
   mmapStatus: MmapStatus | null;
   focusedIndex: number;
   onFocusIndex: (idx: number) => void;
+  isCompact: boolean;
+  showDetail: boolean;
+  onSetShowDetail: (show: boolean) => void;
+  detailContainerRef?: React.RefObject<HTMLDivElement | null>;
   selectedPlatform: string;
   onSelectPlatform: (platform: string) => void;
   syncingCatalog: boolean;
@@ -75,6 +82,10 @@ export const PortsView: React.FC<PortsViewProps> = ({
   mmapStatus,
   focusedIndex,
   onFocusIndex,
+  isCompact,
+  showDetail,
+  onSetShowDetail,
+  detailContainerRef,
   selectedPlatform,
   onSelectPlatform,
   syncingCatalog,
@@ -94,6 +105,9 @@ export const PortsView: React.FC<PortsViewProps> = ({
     null
   );
   const [moveAssets, setMoveAssets] = useState<boolean>(false);
+  const [suggestedByField, setSuggestedByField] = useState<
+    Record<string, ScaffoldedEntry[]>
+  >({});
   const listRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const availablePlatforms = useMemo(() => {
@@ -190,6 +204,69 @@ export const PortsView: React.FC<PortsViewProps> = ({
     };
   }, [activePort?.id]);
 
+  // Populate inline selectable files/folders from scaffolded directories (no OS file browser needed)
+  useEffect(() => {
+    if (!activePort) {
+      setSuggestedByField({});
+      return;
+    }
+    let active = true;
+    const loadAll = async () => {
+      const next: Record<string, ScaffoldedEntry[]> = {};
+      await Promise.all(
+        activeRequiredFiles.map(async (rf) => {
+          const isSwitchDir =
+            activePort.platform === "Switch" &&
+            rf.kind === "directory" &&
+            rf.default_dir === "$ROMS/switch";
+          try {
+            const entries = await api.listScaffoldedEntries(
+              rf.default_dir,
+              isSwitchDir ? "any" : rf.kind,
+              isSwitchDir ? ["nsp"] : rf.extensions
+            );
+            next[rf.id] = entries;
+          } catch {
+            next[rf.id] = [];
+          }
+        })
+      );
+      if (activePort.platform === "Switch") {
+        try {
+          next["__switch_nsp"] = await api.listScaffoldedEntries(
+            "$ROMS/switch",
+            "file",
+            ["nsp"]
+          );
+        } catch {
+          next["__switch_nsp"] = [];
+        }
+        try {
+          next["__switch_keys"] = await api.listScaffoldedEntries(
+            "$KEYS",
+            "file",
+            ["keys"]
+          );
+        } catch {
+          next["__switch_keys"] = [];
+        }
+      }
+      if (active) setSuggestedByField(next);
+    };
+    loadAll();
+    return () => {
+      active = false;
+    };
+  }, [activePort?.id, activeRequiredFiles]);
+
+  const formatSize = (bytes: number) => {
+    if (!bytes) return "";
+    if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(0)} MB`;
+    if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    return `${bytes} B`;
+  };
+
   const updatePortFileValue = (portId: string, fileId: string, value: string) => {
     setMissingRequiredError(null);
     setPortFiles((prev) => ({
@@ -220,7 +297,8 @@ export const PortsView: React.FC<PortsViewProps> = ({
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-hidden">
-      {/* Filter & Catalog Sync Bar */}
+      {/* Filter & Catalog Sync Bar (hidden in compact detail view for full-screen install UX) */}
+      {!(isCompact && showDetail) && (
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {availablePlatforms.map((platform) => {
@@ -255,29 +333,42 @@ export const PortsView: React.FC<PortsViewProps> = ({
           {syncingCatalog ? "Syncing..." : "Refresh Catalog"}
         </button>
       </div>
+      )}
 
-      {/* Master-Detail Layout */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Left List */}
-        <div className="bp-scroll -m-1 flex flex-col gap-2 overflow-y-auto p-1 lg:col-span-4">
-          {filteredPorts.map((port, idx) => {
-            const focused = idx === safeIndex;
-            const isInstalled = installedById.has(port.id);
-            const portScore = scores?.ports[port.id];
-            return (
-              <button
-                key={port.id}
-                ref={(el) => {
-                  listRefs.current[idx] = el;
-                }}
-                type="button"
-                onClick={() => onFocusIndex(idx)}
-                className={`w-full rounded-xl border px-4 py-3 text-left transition ${
-                  focused
-                    ? "bp-focus border-blue-600 bg-white dark:border-blue-500 dark:bg-[#1b1e24]"
-                    : "border-neutral-200 bg-white hover:border-neutral-300 dark:border-neutral-800 dark:bg-[#16181d] dark:hover:border-neutral-700"
-                }`}
-              >
+      {/* Master-Detail Layout (strictly two views on handheld/compact screens) */}
+      <div
+        className={`grid min-h-0 flex-1 gap-5 ${
+          isCompact ? "grid-cols-1" : "grid-cols-12"
+        }`}
+      >
+        {/* Left List (Browse View) */}
+        {(!isCompact || !showDetail) && (
+          <div
+            className={`bp-scroll -m-1 flex min-h-0 flex-col gap-2 overflow-y-auto p-1 ${
+              isCompact ? "col-span-1" : "col-span-4"
+            }`}
+          >
+            {filteredPorts.map((port, idx) => {
+              const focused = idx === safeIndex;
+              const isInstalled = installedById.has(port.id);
+              const portScore = scores?.ports[port.id];
+              return (
+                <button
+                  key={port.id}
+                  ref={(el) => {
+                    listRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  onClick={() => {
+                    onFocusIndex(idx);
+                    if (isCompact) onSetShowDetail(true);
+                  }}
+                  className={`w-full rounded-xl border px-4 py-3 text-left transition ${
+                    focused
+                      ? "bp-focus border-blue-600 bg-white dark:border-blue-500 dark:bg-[#1b1e24]"
+                      : "border-neutral-200 bg-white hover:border-neutral-300 dark:border-neutral-800 dark:bg-[#16181d] dark:hover:border-neutral-700"
+                  }`}
+                >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2.5">
                     {port.cover_art && (
@@ -324,10 +415,27 @@ export const PortsView: React.FC<PortsViewProps> = ({
               </button>
             );
           })}
-        </div>
+          </div>
+        )}
 
-        {/* Right Detail Panel */}
-        <div className="bp-scroll flex flex-col overflow-y-auto rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-[#16181d] lg:col-span-8">
+        {/* Right Detail Panel (Install View) */}
+        {(!isCompact || showDetail) && (
+        <div
+          ref={detailContainerRef}
+          className={`bp-scroll flex min-h-0 flex-col overflow-y-auto rounded-xl border border-neutral-200 bg-white p-4 sm:p-6 dark:border-neutral-800 dark:bg-[#16181d] ${
+            isCompact ? "col-span-1" : "col-span-8"
+          }`}
+        >
+          {isCompact && activePort && (
+            <button
+              type="button"
+              onClick={() => onSetShowDetail(false)}
+              className="mb-3 inline-flex w-fit items-center gap-1.5 rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to Ports
+            </button>
+          )}
           {activePort ? (
             <div className="flex flex-1 flex-col gap-5">
               <div className="flex items-start gap-4 border-b border-neutral-200 pb-4 dark:border-neutral-800">
@@ -595,6 +703,50 @@ export const PortsView: React.FC<PortsViewProps> = ({
                           </p>
                         )}
 
+                        {(suggestedByField[rf.id] || []).length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {(suggestedByField[rf.id] || []).map((entry) => {
+                              const picked = val === entry.path;
+                              return (
+                                <button
+                                  key={entry.path}
+                                  type="button"
+                                  onClick={() =>
+                                    updatePortFileValue(
+                                      activePort.id,
+                                      rf.id,
+                                      entry.path
+                                    )
+                                  }
+                                  className={`inline-flex max-w-full items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                                    picked
+                                      ? "border-blue-600 bg-blue-600 text-white dark:border-blue-500 dark:bg-blue-500"
+                                      : "border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+                                  }`}
+                                >
+                                  {entry.is_dir ? (
+                                    <Folder className="h-3 w-3 shrink-0" />
+                                  ) : (
+                                    <FileArchive className="h-3 w-3 shrink-0" />
+                                  )}
+                                  <span className="truncate">{entry.name}</span>
+                                  {!entry.is_dir && entry.size_bytes > 0 && (
+                                    <span
+                                      className={`shrink-0 text-[10px] ${
+                                        picked
+                                          ? "text-blue-100"
+                                          : "text-neutral-400 dark:text-neutral-500"
+                                      }`}
+                                    >
+                                      {formatSize(entry.size_bytes)}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
                         {nspSelected && (
                           <div className="mt-2 space-y-2.5 rounded-lg border border-blue-200 bg-blue-50/50 p-3.5 dark:border-blue-900/60 dark:bg-blue-950/20">
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -656,6 +808,34 @@ export const PortsView: React.FC<PortsViewProps> = ({
                                   Browse
                                 </button>
                               </div>
+                              {(suggestedByField["__switch_nsp"] || []).length > 0 && (
+                                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                  {(suggestedByField["__switch_nsp"] || []).map((entry) => {
+                                    const picked = (activePortFiles["update_nsp"] ?? "") === entry.path;
+                                    return (
+                                      <button
+                                        key={entry.path}
+                                        type="button"
+                                        onClick={() =>
+                                          updatePortFileValue(
+                                            activePort.id,
+                                            "update_nsp",
+                                            entry.path
+                                          )
+                                        }
+                                        className={`inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                                          picked
+                                            ? "border-blue-600 bg-blue-600 text-white dark:border-blue-500 dark:bg-blue-500"
+                                            : "border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+                                        }`}
+                                      >
+                                        <FileArchive className="h-3 w-3 shrink-0" />
+                                        <span className="truncate">{entry.name}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
                             </div>
 
                             {!hasDedicatedProdKeysField && (
@@ -709,6 +889,34 @@ export const PortsView: React.FC<PortsViewProps> = ({
                                     Browse
                                   </button>
                                 </div>
+                                {(suggestedByField["__switch_keys"] || []).length > 0 && (
+                                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                    {(suggestedByField["__switch_keys"] || []).map((entry) => {
+                                      const picked = (activePortFiles["prod_keys"] ?? "") === entry.path;
+                                      return (
+                                        <button
+                                          key={entry.path}
+                                          type="button"
+                                          onClick={() =>
+                                            updatePortFileValue(
+                                              activePort.id,
+                                              "prod_keys",
+                                              entry.path
+                                            )
+                                          }
+                                          className={`inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                                            picked
+                                              ? "border-blue-600 bg-blue-600 text-white dark:border-blue-500 dark:bg-blue-500"
+                                              : "border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+                                          }`}
+                                        >
+                                          <KeyRound className="h-3 w-3 shrink-0" />
+                                          <span className="truncate">{entry.name}</span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>
@@ -759,6 +967,7 @@ export const PortsView: React.FC<PortsViewProps> = ({
               <div className="mt-auto flex flex-wrap items-center gap-2.5 pt-2">
                 <button
                   type="button"
+                  data-ports-install="true"
                   onClick={() => {
                     const missing = activeRequiredFiles.filter(
                       (rf) => rf.required && !(activePortFiles[rf.id] || "").trim()
@@ -810,6 +1019,7 @@ export const PortsView: React.FC<PortsViewProps> = ({
             </div>
           )}
         </div>
+        )}
       </div>
     </div>
   );
