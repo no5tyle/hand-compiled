@@ -165,10 +165,114 @@ pub fn parse_distrobox_list(stdout: &str) -> Vec<DistroboxContainer> {
 
 pub const DEFAULT_DISTROBOX_IMAGE: &str = "registry.fedoraproject.org/fedora-toolbox:42";
 
+const APPIMAGE_STRIP_EXACT_VARS: &[&str] = &[
+    "APPDIR",
+    "APPIMAGE",
+    "ARGV0",
+    "OWD",
+    "GDK_PIXBUF_MODULE_FILE",
+    "GDK_PIXBUF_MODULEDIR",
+    "GIO_MODULE_DIR",
+    "GTK_EXE_PREFIX",
+    "GTK_PATH",
+    "GTK_IM_MODULE_FILE",
+    "GSETTINGS_SCHEMA_DIR",
+    "QT_PLUGIN_PATH",
+    "QML2_IMPORT_PATH",
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "PERLLIB",
+    "GST_PLUGIN_PATH",
+    "GST_PLUGIN_SYSTEM_PATH",
+];
+
+const APPIMAGE_CLEAN_PATH_VARS: &[&str] = &[
+    "LD_LIBRARY_PATH",
+    "LD_PRELOAD",
+    "PATH",
+    "XDG_DATA_DIRS",
+    "PKG_CONFIG_PATH",
+    "GI_TYPELIB_PATH",
+];
+
+fn is_appimage_mount_segment(segment: &str, appdir: Option<&str>) -> bool {
+    let trimmed = segment.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if let Some(dir) = appdir.filter(|d| !d.is_empty()) {
+        if trimmed == dir || trimmed.starts_with(&format!("{dir}/")) {
+            return true;
+        }
+    }
+    trimmed.contains("/.mount_")
+}
+
+/// Removes AppImage mount directories (e.g. `/tmp/.mount_hand_XXXXXX/usr/lib`) from a
+/// colon-separated environment variable like `LD_LIBRARY_PATH`, `PATH`, or `XDG_DATA_DIRS`.
+pub fn filter_appimage_paths(raw: &str, appdir: Option<&str>) -> Option<String> {
+    let kept: Vec<&str> = raw
+        .split(':')
+        .filter(|seg| !seg.trim().is_empty() && !is_appimage_mount_segment(seg, appdir))
+        .collect();
+    if kept.is_empty() {
+        None
+    } else {
+        Some(kept.join(":"))
+    }
+}
+
+fn compute_sanitized_env_changes() -> (Vec<&'static str>, Vec<(&'static str, String)>) {
+    let appdir = std::env::var("APPDIR").ok();
+    let mut to_remove: Vec<&'static str> = APPIMAGE_STRIP_EXACT_VARS.to_vec();
+    let mut to_set: Vec<(&'static str, String)> = Vec::new();
+
+    for &var in APPIMAGE_CLEAN_PATH_VARS {
+        if let Ok(val) = std::env::var(var) {
+            if val.contains("/.mount_")
+                || appdir
+                    .as_deref()
+                    .is_some_and(|d| !d.is_empty() && val.contains(d))
+            {
+                match filter_appimage_paths(&val, appdir.as_deref()) {
+                    Some(cleaned) => to_set.push((var, cleaned)),
+                    None => to_remove.push(var),
+                }
+            }
+        }
+    }
+
+    (to_remove, to_set)
+}
+
+/// Strips AppImage-injected `LD_LIBRARY_PATH` and runtime env vars from a `std::process::Command`
+/// so host binaries (`distrobox`, `podman`, `conmon`, `curl`, `grep`, games) load the host's
+/// system libraries instead of the older Ubuntu libraries bundled inside the AppImage.
+pub fn sanitize_std_command(cmd: &mut Command) {
+    let (to_remove, to_set) = compute_sanitized_env_changes();
+    for var in to_remove {
+        cmd.env_remove(var);
+    }
+    for (var, val) in to_set {
+        cmd.env(var, val);
+    }
+}
+
+/// Strips AppImage-injected `LD_LIBRARY_PATH` and runtime env vars from a `tokio::process::Command`.
+pub fn sanitize_tokio_command(cmd: &mut tokio::process::Command) {
+    let (to_remove, to_set) = compute_sanitized_env_changes();
+    for var in to_remove {
+        cmd.env_remove(var);
+    }
+    for (var, val) in to_set {
+        cmd.env(var, val);
+    }
+}
+
 pub fn list_distrobox_containers() -> (bool, Vec<DistroboxContainer>) {
-    let output = Command::new("distrobox")
-        .args(["list", "--no-color"])
-        .output();
+    let mut cmd = Command::new("distrobox");
+    sanitize_std_command(&mut cmd);
+    let output = cmd.args(["list", "--no-color"]).output();
 
     match output {
         Ok(out) if out.status.success() => {
@@ -356,6 +460,31 @@ a1b2c3d4e5f6 | recomp-dev           | Up 2 hours         | ghcr.io/ublue-os/arch
         assert_eq!(
             detect_hardware_profile(Some("System Product Name"), None),
             "Linux Desktop"
+        );
+    }
+
+    #[test]
+    fn filters_appimage_mount_paths_from_ld_library_path_and_path() {
+        let appdir = Some("/tmp/.mount_hand_capmCLO");
+        assert_eq!(
+            filter_appimage_paths(
+                "/tmp/.mount_hand_capmCLO/usr/lib:/tmp/.mount_hand_capmCLO/usr/lib/x86_64-linux-gnu",
+                appdir
+            ),
+            None
+        );
+        assert_eq!(
+            filter_appimage_paths(
+                "/tmp/.mount_hand_capmCLO/usr/lib:/usr/local/lib64:/opt/custom/lib",
+                appdir
+            )
+            .as_deref(),
+            Some("/usr/local/lib64:/opt/custom/lib")
+        );
+        assert_eq!(
+            filter_appimage_paths("/tmp/.mount_OtherApp123/usr/bin:/usr/bin:/bin", None)
+                .as_deref(),
+            Some("/usr/bin:/bin")
         );
     }
 }

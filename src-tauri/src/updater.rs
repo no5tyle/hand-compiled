@@ -776,7 +776,9 @@ pub fn relaunch_current_app(app: &AppHandle) -> Result<(), String> {
         .or_else(|| std::env::current_exe().ok())
         .ok_or_else(|| "Could not locate executable to relaunch.".to_string())?;
 
-    std::process::Command::new(&target)
+    let mut relaunch_cmd = std::process::Command::new(&target);
+    crate::distro::sanitize_std_command(&mut relaunch_cmd);
+    relaunch_cmd
         .spawn()
         .map_err(|e| format!("Failed to relaunch {}: {e}", target.display()))?;
 

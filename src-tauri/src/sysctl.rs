@@ -109,7 +109,9 @@ pub async fn apply_mmap_min_addr_zero() -> MmapApplyResult {
         "mkdir -p /etc/sysctl.d && printf 'vm.mmap_min_addr = 0\\n' > {SYSCTL_DROPIN_PATH} && sysctl --system && sysctl -w vm.mmap_min_addr=0"
     );
 
-    let output = Command::new("pkexec")
+    let mut pkexec_cmd = Command::new("pkexec");
+    crate::distro::sanitize_tokio_command(&mut pkexec_cmd);
+    let output = pkexec_cmd
         .args(["sh", "-c", &script])
         .output()
         .await;

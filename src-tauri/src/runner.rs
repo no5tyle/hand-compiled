@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::config::LauncherConfig;
 use crate::distro::{
-    check_distrobox_container, SystemEnvironment, DEFAULT_DISTROBOX_IMAGE,
+    check_distrobox_container, sanitize_tokio_command, SystemEnvironment, DEFAULT_DISTROBOX_IMAGE,
 };
 use crate::manifest::{
     discover_compiled_binary, load_library, normalize_recompiler_inputs, render_args_template,
@@ -247,6 +247,7 @@ pub async fn ensure_distrobox_container_ready(
     ));
 
     let mut create_cmd = Command::new("distrobox");
+    sanitize_tokio_command(&mut create_cmd);
     create_cmd
         .args([
             "create",
@@ -596,6 +597,7 @@ async fn spawn_streaming_job(
         }
 
         let mut cmd = Command::new(&plan.program);
+        sanitize_tokio_command(&mut cmd);
         cmd.args(&plan.args)
             .envs(&plan.env)
             .stdin(Stdio::null())
