@@ -16,7 +16,7 @@ pub mod updater;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex;
 
 use crate::catalog::{
@@ -29,7 +29,7 @@ use crate::deps::{
     analyze_logs_for_missing_deps, run_dependency_preflight, DependencyDefinition,
     DependencyPreflightReport, LogDependencyHint,
 };
-use crate::distro::{detect_environment, SystemEnvironment};
+use crate::distro::{detect_environment, is_big_picture_or_gaming_mode, SystemEnvironment};
 use crate::installer::{check_all_tools_status, install_or_update_tool, ToolInstallStatus};
 use crate::manifest::{
     load_library, parse_manifest_file, save_library, upsert_manifest_in_vec, ArtworkSource,
@@ -600,6 +600,8 @@ async fn relaunch_app(app: AppHandle) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let initial_config = load_config();
+    let start_fullscreen =
+        initial_config.big_picture_fullscreen || is_big_picture_or_gaming_mode();
     // Automatically scaffold ~/HandCompiled/{roms,bios,keys,firmware,saves,mods} on first launch/install
     let _ = scaffold_user_directories(&initial_config.user_data_root);
     let state = AppState {
@@ -609,6 +611,15 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            if start_fullscreen {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.maximize();
+                    let _ = window.set_fullscreen(true);
+                }
+            }
+            Ok(())
+        })
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             get_config,
