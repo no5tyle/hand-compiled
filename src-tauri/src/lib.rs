@@ -245,6 +245,7 @@ async fn install_port_recipe(
     port_id: String,
     user_asset_path: Option<String>,
     user_files: Option<HashMap<String, String>>,
+    move_files: Option<bool>,
 ) -> Result<String, String> {
     let cfg = state.config.lock().await.clone();
     let ports = load_cached_or_fallback_ports();
@@ -259,6 +260,7 @@ async fn install_port_recipe(
         recipe,
         user_asset_path,
         user_files.unwrap_or_default(),
+        move_files.unwrap_or(false),
         env_info,
         cfg,
     )

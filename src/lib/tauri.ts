@@ -965,7 +965,8 @@ export const api = {
   async installPortRecipe(
     portId: string,
     userAssetPath?: string | null,
-    userFiles?: Record<string, string>
+    userFiles?: Record<string, string>,
+    moveFiles?: boolean
   ): Promise<string> {
     if (!isTauriRuntime()) {
       const recipe = mockPorts.find((p) => p.id === portId);
@@ -1009,6 +1010,7 @@ export const api = {
       portId,
       userAssetPath: userAssetPath ?? null,
       userFiles: userFiles ?? {},
+      moveFiles: Boolean(moveFiles),
     });
   },
 

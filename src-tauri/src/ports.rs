@@ -489,11 +489,64 @@ async fn extract_archive(archive: &Path, dest_dir: &Path) -> Result<(), String> 
 /// Installs a playable game port recipe asynchronously (GitHub Release, Flatpak release,
 /// or multi-step build recipe), copies optional user ROM/assets, writes `recomplauncher.json`,
 /// and adds the game directly to the Library.
+fn transfer_asset_file(src: &Path, dest: &Path, move_file: bool) -> Result<(), std::io::Error> {
+    if let (Ok(sc), Ok(dc)) = (fs::canonicalize(src), fs::canonicalize(dest)) {
+        if sc == dc {
+            return Ok(());
+        }
+    }
+    if move_file {
+        match fs::rename(src, dest) {
+            Ok(()) => return Ok(()),
+            Err(_) => {
+                // Cross-device fallback (e.g. SD card -> internal SSD)
+                fs::copy(src, dest)?;
+                fs::remove_file(src)?;
+                return Ok(());
+            }
+        }
+    }
+    fs::copy(src, dest)?;
+    Ok(())
+}
+
+fn colocate_assets_beside_exe(
+    install_dir: &Path,
+    exe_dir: &Path,
+    copied_rel_paths: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut moved = Vec::new();
+    let same_dir = match (fs::canonicalize(install_dir), fs::canonicalize(exe_dir)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => install_dir == exe_dir,
+    };
+    if same_dir {
+        return moved;
+    }
+    for rel in copied_rel_paths {
+        let src = install_dir.join(rel);
+        let dest = exe_dir.join(rel);
+        if !src.is_file() {
+            continue;
+        }
+        if let Some(parent) = dest.parent() {
+            if fs::create_dir_all(parent).is_err() {
+                continue;
+            }
+        }
+        if transfer_asset_file(&src, &dest, true).is_ok() {
+            moved.push(dest);
+        }
+    }
+    moved
+}
+
 pub async fn install_game_port(
     app: AppHandle,
     recipe: GamePortRecipe,
     user_asset_path: Option<String>,
     user_files: HashMap<String, String>,
+    move_files: bool,
     env_info: SystemEnvironment,
     cfg: LauncherConfig,
 ) -> Result<String, String> {
@@ -530,6 +583,7 @@ pub async fn install_game_port(
             &recipe,
             user_asset_path.as_deref(),
             &user_files,
+            move_files,
             &env_info,
             &cfg,
         )
@@ -593,6 +647,7 @@ async fn run_port_install_pipeline(
     recipe: &GamePortRecipe,
     user_asset_path: Option<&str>,
     user_files: &HashMap<String, String>,
+    move_files: bool,
     env_info: &SystemEnvironment,
     cfg: &LauncherConfig,
 ) -> Result<(RecompManifest, String), String> {
@@ -600,7 +655,10 @@ async fn run_port_install_pipeline(
     fs::create_dir_all(&install_dir)
         .map_err(|e| format!("Failed to create {}: {e}", install_dir.display()))?;
 
-    // Copy any provided required_files with file kind (except key files) into install_dir for prebuilt releases
+    let mut copied_rel_paths: Vec<PathBuf> = Vec::new();
+    let verb = if move_files { "Moving" } else { "Copying" };
+
+    // Copy or move any provided required_files with file kind (except key files) into install_dir for prebuilt releases
     if recipe.install.strategy != PortInstallStrategy::BuildRecipe {
         let mut copied_any = false;
         for rf in &recipe.required_files {
@@ -627,10 +685,11 @@ async fn run_port_install_pipeline(
                         app,
                         job_id,
                         "stdout",
-                        format!("Copying {} -> {}", rf.label, dest.display()),
+                        format!("{verb} {} -> {}", rf.label, dest.display()),
                     );
-                    fs::copy(src, &dest)
-                        .map_err(|e| format!("Failed to copy '{}': {e}", rf.label))?;
+                    transfer_asset_file(src, &dest, move_files)
+                        .map_err(|e| format!("Failed to transfer '{}': {e}", rf.label))?;
+                    copied_rel_paths.push(PathBuf::from(&dest_name));
                     copied_any = true;
                 }
             }
@@ -662,9 +721,11 @@ async fn run_port_install_pipeline(
                         app,
                         job_id,
                         "stdout",
-                        format!("Copying user asset '{}' -> {}", src.display(), dest.display()),
+                        format!("{verb} user asset '{}' -> {}", src.display(), dest.display()),
                     );
-                    fs::copy(src, &dest).map_err(|e| format!("Failed to copy user asset: {e}"))?;
+                    transfer_asset_file(src, &dest, move_files)
+                        .map_err(|e| format!("Failed to transfer user asset: {e}"))?;
+                    copied_rel_paths.push(PathBuf::from(&dest_name));
                 }
             }
         }
@@ -792,6 +853,18 @@ async fn run_port_install_pipeline(
                             install_dir.display()
                         )
                     })?;
+                if let Some(exe_dir) = exe.parent() {
+                    for moved_path in
+                        colocate_assets_beside_exe(&install_dir, exe_dir, &copied_rel_paths)
+                    {
+                        emit_log(
+                            app,
+                            job_id,
+                            "stdout",
+                            format!("Placed asset beside executable: {}", moved_path.display()),
+                        );
+                    }
+                }
                 let wrapper_path = install_dir.join("launch-proton.sh");
                 let wrapper_script =
                     build_proton_wrapper_script(&install_dir, &exe, &recipe.install.launch_args);
@@ -824,6 +897,18 @@ async fn run_port_install_pipeline(
                             install_dir.display()
                         )
                     })?;
+                if let Some(bin_dir) = bin.parent() {
+                    for moved_path in
+                        colocate_assets_beside_exe(&install_dir, bin_dir, &copied_rel_paths)
+                    {
+                        emit_log(
+                            app,
+                            job_id,
+                            "stdout",
+                            format!("Placed asset beside executable: {}", moved_path.display()),
+                        );
+                    }
+                }
                 make_executable(&bin);
                 let bin_str = bin.to_string_lossy().to_string();
                 emit_log(app, job_id, "stdout", format!("Detected executable: {bin_str}"));
@@ -1250,5 +1335,31 @@ mod tests {
         assert!(script.contains("STEAM_COMPAT_DATA_PATH"));
         assert!(script.contains("TJE3.exe"));
         assert!(script.contains("--fullscreen"));
+    }
+
+    #[test]
+    fn transfers_assets_by_copy_or_move_and_colocates_beside_exe() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("tje3.iso");
+        let install_dir = dir.path().join("install");
+        let exe_dir = install_dir.join("TJE3-Recomp");
+        fs::create_dir_all(&exe_dir).unwrap();
+        fs::write(&src, b"iso-data").unwrap();
+
+        let copied = install_dir.join("tje3.iso");
+        transfer_asset_file(&src, &copied, false).unwrap();
+        assert!(src.exists());
+        assert!(copied.exists());
+
+        let moved_paths =
+            colocate_assets_beside_exe(&install_dir, &exe_dir, &[PathBuf::from("tje3.iso")]);
+        assert_eq!(moved_paths.len(), 1);
+        assert!(!copied.exists());
+        assert!(exe_dir.join("tje3.iso").exists());
+
+        let dest2 = install_dir.join("tje3-moved.iso");
+        transfer_asset_file(&src, &dest2, true).unwrap();
+        assert!(!src.exists());
+        assert!(dest2.exists());
     }
 }
