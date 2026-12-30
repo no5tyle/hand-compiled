@@ -4,7 +4,9 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
+  FileArchive,
   FolderSearch,
+  KeyRound,
   Play,
   RefreshCw,
 } from "lucide-react";
@@ -487,6 +489,16 @@ export const PortsView: React.FC<PortsViewProps> = ({
                   {activeRequiredFiles.map((rf) => {
                     const val = activePortFiles[rf.id] ?? "";
                     const wasAutoDetected = Boolean(activeAutoDetected[rf.id] && val);
+                    const supportsSwitchNsp =
+                      activePort.platform === "Switch" &&
+                      rf.kind === "directory" &&
+                      rf.default_dir === "$ROMS/switch";
+                    const nspSelected =
+                      supportsSwitchNsp &&
+                      val.trim().toLowerCase().endsWith(".nsp");
+                    const hasDedicatedProdKeysField = activeRequiredFiles.some(
+                      (f) => f.id === "prod_keys"
+                    );
                     return (
                       <div key={rf.id} className="space-y-1.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -494,7 +506,7 @@ export const PortsView: React.FC<PortsViewProps> = ({
                             htmlFor={`port-file-${activePort.id}-${rf.id}`}
                             className="block text-xs font-medium text-neutral-700 dark:text-neutral-300"
                           >
-                            {rf.label}
+                            {supportsSwitchNsp ? `${rf.label} or .NSP` : rf.label}
                             {rf.required && (
                               <span className="ml-0.5 text-red-600 dark:text-red-400">
                                 *
@@ -549,13 +561,154 @@ export const PortsView: React.FC<PortsViewProps> = ({
                             className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
                           >
                             <FolderSearch className="h-3.5 w-3.5" />
-                            Browse
+                            {supportsSwitchNsp ? "Folder" : "Browse"}
                           </button>
+                          {supportsSwitchNsp && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const picked = await onPickAsset({
+                                  directory: false,
+                                  title: `Select Base .NSP for ${activePort.name}`,
+                                  extensions: ["nsp"],
+                                  defaultDirToken: "$ROMS/switch",
+                                });
+                                if (picked) {
+                                  updatePortFileValue(activePort.id, rf.id, picked);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                            >
+                              <FileArchive className="h-3.5 w-3.5" />
+                              Pick .NSP
+                            </button>
+                          )}
                         </div>
                         {rf.help_text && (
                           <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                            {rf.help_text}
+                            {supportsSwitchNsp
+                              ? `${rf.help_text} Or pick a base .nsp file directly — Hand Compiled will extract it with hactool automatically.`
+                              : rf.help_text}
                           </p>
+                        )}
+
+                        {nspSelected && (
+                          <div className="mt-2 space-y-2.5 rounded-lg border border-blue-200 bg-blue-50/50 p-3.5 dark:border-blue-900/60 dark:bg-blue-950/20">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-900 dark:text-blue-200">
+                                <FileArchive className="h-3.5 w-3.5" />
+                                Automatic .NSP Extraction (requires hactool)
+                              </span>
+                              <span className="text-[11px] text-blue-700 dark:text-blue-300">
+                                Temporary .nca files cleaned up automatically
+                              </span>
+                            </div>
+
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <label
+                                  htmlFor={`port-file-${activePort.id}-update_nsp`}
+                                  className="block text-xs font-medium text-neutral-700 dark:text-neutral-300"
+                                >
+                                  Update .NSP (optional)
+                                </label>
+                                <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
+                                  $ROMS/switch
+                                </span>
+                              </div>
+                              <div className="flex gap-2">
+                                <input
+                                  id={`port-file-${activePort.id}-update_nsp`}
+                                  value={activePortFiles["update_nsp"] ?? ""}
+                                  onChange={(e) =>
+                                    updatePortFileValue(
+                                      activePort.id,
+                                      "update_nsp",
+                                      e.target.value
+                                    )
+                                  }
+                                  placeholder="Optional update .nsp to merge via --basenca"
+                                  className="flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 font-mono text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-blue-600 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const picked = await onPickAsset({
+                                      directory: false,
+                                      title: `Select Update .NSP for ${activePort.name}`,
+                                      extensions: ["nsp"],
+                                      defaultDirToken: "$ROMS/switch",
+                                    });
+                                    if (picked) {
+                                      updatePortFileValue(
+                                        activePort.id,
+                                        "update_nsp",
+                                        picked
+                                      );
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                                >
+                                  <FolderSearch className="h-3.5 w-3.5" />
+                                  Browse
+                                </button>
+                              </div>
+                            </div>
+
+                            {!hasDedicatedProdKeysField && (
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <label
+                                    htmlFor={`port-file-${activePort.id}-prod_keys`}
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-neutral-700 dark:text-neutral-300"
+                                  >
+                                    <KeyRound className="h-3 w-3" />
+                                    Switch prod.keys
+                                  </label>
+                                  <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
+                                    $KEYS
+                                  </span>
+                                </div>
+                                <div className="flex gap-2">
+                                  <input
+                                    id={`port-file-${activePort.id}-prod_keys`}
+                                    value={activePortFiles["prod_keys"] ?? ""}
+                                    onChange={(e) =>
+                                      updatePortFileValue(
+                                        activePort.id,
+                                        "prod_keys",
+                                        e.target.value
+                                      )
+                                    }
+                                    placeholder="~/HandCompiled/keys/prod.keys"
+                                    className="flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 font-mono text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-blue-600 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const picked = await onPickAsset({
+                                        directory: false,
+                                        title: "Select Switch prod.keys",
+                                        extensions: ["keys"],
+                                        defaultDirToken: "$KEYS",
+                                      });
+                                      if (picked) {
+                                        updatePortFileValue(
+                                          activePort.id,
+                                          "prod_keys",
+                                          picked
+                                        );
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                                  >
+                                    <FolderSearch className="h-3.5 w-3.5" />
+                                    Browse
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         )}
                       </div>
                     );

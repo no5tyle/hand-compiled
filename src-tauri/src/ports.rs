@@ -700,6 +700,55 @@ async fn run_port_install_pipeline(
             if !dep_prelude.is_empty() {
                 script_lines.push(dep_prelude);
             }
+
+            // If a Switch build_recipe port was given a .nsp instead of an extracted dump folder,
+            // automatically extract {base-romfs,update-exefs,update-romfs} via hactool first.
+            let mut effective_files = user_files.clone();
+            let nsp_dump_key = recipe
+                .required_files
+                .iter()
+                .find(|rf| {
+                    rf.kind == "directory"
+                        && rf.default_dir == "$ROMS/switch"
+                        && effective_files
+                            .get(&rf.id)
+                            .is_some_and(|p| crate::nsp::is_nsp_path(p))
+                })
+                .map(|rf| rf.id.clone());
+
+            if let Some(ref dump_id) = nsp_dump_key {
+                let base_nsp = effective_files
+                    .get(dump_id)
+                    .cloned()
+                    .unwrap_or_default();
+                let update_nsp = effective_files
+                    .get("update_nsp")
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty());
+                let prod_keys = effective_files
+                    .get("prod_keys")
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| crate::nsp::detect_switch_prod_keys(&cfg.user_data_root))
+                    .ok_or_else(|| {
+                        "Switch .nsp extraction requires prod.keys. Place prod.keys in ~/HandCompiled/keys/prod.keys or select it in the form."
+                            .to_string()
+                    })?;
+
+                let extracted_dir = build_dir.join(".nsp_extracted");
+                let extract_snippet = crate::nsp::build_port_nsp_extract_script(
+                    &base_nsp,
+                    update_nsp,
+                    &prod_keys,
+                    &extracted_dir,
+                );
+                script_lines.push(extract_snippet);
+                effective_files.insert(
+                    dump_id.clone(),
+                    extracted_dir.to_string_lossy().to_string(),
+                );
+            }
+
             script_lines.extend(vec![
                 format!(
                     "if [ -d '{}'/'.git' ]; then git -C '{}' pull --ff-only; else git clone --depth 1 --recurse-submodules '{}' '{}'; fi",
@@ -711,24 +760,31 @@ async fn run_port_install_pipeline(
                 format!("cd '{}'", build_dir.display()),
             ]);
 
-            let primary_asset = user_asset_path
-                .filter(|s| !s.trim().is_empty())
-                .map(|p| shellexpand::tilde(p).into_owned())
-                .or_else(|| {
-                    recipe
-                        .required_files
-                        .first()
-                        .and_then(|rf| user_files.get(&rf.id))
-                        .map(|p| shellexpand::tilde(p).into_owned())
-                })
-                .unwrap_or_default();
+            let primary_asset = if nsp_dump_key.is_some() {
+                nsp_dump_key
+                    .as_ref()
+                    .and_then(|k| effective_files.get(k).cloned())
+                    .unwrap_or_default()
+            } else {
+                user_asset_path
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|p| shellexpand::tilde(p).into_owned())
+                    .or_else(|| {
+                        recipe
+                            .required_files
+                            .first()
+                            .and_then(|rf| effective_files.get(&rf.id))
+                            .map(|p| shellexpand::tilde(p).into_owned())
+                    })
+                    .unwrap_or_default()
+            };
 
             for step in &recipe.install.build_steps {
                 let mut rendered = step
                     .replace("{output_dir}", &install_dir.to_string_lossy())
                     .replace("{asset_path}", &primary_asset);
                 for rf in &recipe.required_files {
-                    let val = user_files
+                    let val = effective_files
                         .get(&rf.id)
                         .map(|p| shellexpand::tilde(p).into_owned())
                         .unwrap_or_default();
