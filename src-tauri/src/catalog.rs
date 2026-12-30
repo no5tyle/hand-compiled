@@ -79,6 +79,7 @@ pub struct ScoresCatalog {
 pub enum PortInstallStrategy {
     GithubRelease,
     GithubReleaseFlatpak,
+    WindowsProton,
     BuildRecipe,
 }
 

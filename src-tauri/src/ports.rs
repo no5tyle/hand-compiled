@@ -128,6 +128,114 @@ pub fn port_install_dir(recipe_id: &str) -> PathBuf {
 }
 
 /// Selects the matching release asset from a GitHub Release using a case-insensitive regex.
+fn locate_windows_exe(dir: &Path, hint: Option<&str>) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    collect_files_recursive(dir, 5, &mut candidates);
+
+    let exes: Vec<PathBuf> = candidates
+        .into_iter()
+        .filter(|p| {
+            let ext_ok = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+            if !ext_ok {
+                return false;
+            }
+            let lower = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_lowercase();
+            !lower.contains("unins")
+                && !lower.contains("vcredist")
+                && !lower.contains("dxsetup")
+                && !lower.contains("crashpad")
+                && !lower.contains("setup")
+        })
+        .collect();
+
+    if let Some(h) = hint {
+        let h_low = h.to_lowercase();
+        if let Some(exact) = exes.iter().find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.to_lowercase() == h_low)
+        }) {
+            return Some(exact.clone());
+        }
+        if let Some(partial) = exes.iter().find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.to_lowercase().contains(&h_low))
+        }) {
+            return Some(partial.clone());
+        }
+    }
+
+    exes.into_iter().next()
+}
+
+fn build_proton_wrapper_script(install_dir: &Path, exe_path: &Path, extra_args: &[String]) -> String {
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let exe_dir = exe_path.parent().unwrap_or(install_dir);
+    let prefix_dir = install_dir.join(".proton-prefix");
+    let args_part = extra_args
+        .iter()
+        .map(|a| quote(a))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let exec_tail = if args_part.is_empty() {
+        format!("{} \"$@\"", quote(&exe_path.to_string_lossy()))
+    } else {
+        format!("{} {} \"$@\"", quote(&exe_path.to_string_lossy()), args_part)
+    };
+
+    format!(
+        "#!/usr/bin/env bash\n\
+set -euo pipefail\n\
+EXE_DIR={exe_dir}\n\
+PREFIX_DIR={prefix_dir}\n\
+mkdir -p \"$PREFIX_DIR\"\n\
+cd \"$EXE_DIR\"\n\
+\n\
+# Prefer umu-run when installed (handles Steam Runtime + GE-Proton cleanly)\n\
+if command -v umu-run >/dev/null 2>&1; then\n\
+  export WINEPREFIX=\"$PREFIX_DIR\"\n\
+  exec umu-run {exec_tail}\n\
+fi\n\
+\n\
+# Otherwise detect the newest GE-Proton or official Steam Proton installation\n\
+STEAM_ROOT=\"\"\n\
+for cand in \"$HOME/.steam/steam\" \"$HOME/.local/share/Steam\"; do\n\
+  if [ -d \"$cand\" ]; then STEAM_ROOT=\"$cand\"; break; fi\n\
+done\n\
+\n\
+PROTON_BIN=\"\"\n\
+for compat_dir in \\\n\
+  \"$HOME/.steam/steam/compatibilitytools.d\" \\\n\
+  \"$HOME/.local/share/Steam/compatibilitytools.d\" \\\n\
+  \"$STEAM_ROOT/steamapps/common\"; do\n\
+  [ -d \"$compat_dir\" ] || continue\n\
+  for p in $(ls -1d \"$compat_dir\"/*Proton* \"$compat_dir\"/GE-Proton* 2>/dev/null | sort -Vr); do\n\
+    if [ -x \"$p/proton\" ]; then PROTON_BIN=\"$p/proton\"; break 2; fi\n\
+  done\n\
+done\n\
+\n\
+if [ -z \"$PROTON_BIN\" ]; then\n\
+  echo \"ERROR: No Proton or umu-run installation found. Install Proton in Steam or GE-Proton via ProtonUp-Qt.\" >&2\n\
+  exit 1\n\
+fi\n\
+\n\
+export STEAM_COMPAT_DATA_PATH=\"$PREFIX_DIR\"\n\
+export STEAM_COMPAT_CLIENT_INSTALL_PATH=\"${{STEAM_ROOT:-$HOME/.steam/steam}}\"\n\
+exec \"$PROTON_BIN\" run {exec_tail}\n",
+        exe_dir = quote(&exe_dir.to_string_lossy()),
+        prefix_dir = quote(&prefix_dir.to_string_lossy()),
+        exec_tail = exec_tail,
+    )
+}
+
 pub fn select_matching_asset<'a>(
     assets: &'a [(String, String)],
     pattern: &str,
@@ -563,7 +671,9 @@ async fn run_port_install_pipeline(
     }
 
     match recipe.install.strategy {
-        PortInstallStrategy::GithubRelease | PortInstallStrategy::GithubReleaseFlatpak => {
+        PortInstallStrategy::GithubRelease
+        | PortInstallStrategy::GithubReleaseFlatpak
+        | PortInstallStrategy::WindowsProton => {
             let slug = extract_github_slug(&recipe.repo_url)
                 .ok_or_else(|| format!("Unsupported repo_url '{}'", recipe.repo_url))?;
             let pattern = recipe
@@ -674,6 +784,38 @@ async fn run_port_install_pipeline(
                     launch_args,
                 )?;
                 Ok((manifest, format!("flatpak run {app_id}")))
+            } else if recipe.install.strategy == PortInstallStrategy::WindowsProton {
+                let exe = locate_windows_exe(&install_dir, recipe.install.binary_hint.as_deref())
+                    .ok_or_else(|| {
+                        format!(
+                            "Could not locate a Windows .exe inside {}",
+                            install_dir.display()
+                        )
+                    })?;
+                let wrapper_path = install_dir.join("launch-proton.sh");
+                let wrapper_script =
+                    build_proton_wrapper_script(&install_dir, &exe, &recipe.install.launch_args);
+                fs::write(&wrapper_path, wrapper_script)
+                    .map_err(|e| format!("Failed to write Proton wrapper: {e}"))?;
+                make_executable(&wrapper_path);
+                let wrapper_str = wrapper_path.to_string_lossy().to_string();
+                emit_log(
+                    app,
+                    job_id,
+                    "stdout",
+                    format!(
+                        "Configured Proton wrapper: {wrapper_str} -> {}",
+                        exe.display()
+                    ),
+                );
+                let manifest = write_port_manifest(
+                    recipe,
+                    &install_dir,
+                    &release.tag_name,
+                    wrapper_str.clone(),
+                    Vec::new(),
+                )?;
+                Ok((manifest, wrapper_str))
             } else {
                 let bin = locate_port_binary(&install_dir, recipe.install.binary_hint.as_deref())
                     .ok_or_else(|| {
@@ -959,5 +1101,24 @@ mod tests {
 
         let picked = pick_preferred_release(&releases, r"x86_64\.AppImage$").unwrap();
         assert_eq!(picked.tag_name, "v0.7.3-beta.1");
+    }
+
+    #[test]
+    fn locates_windows_exe_and_generates_proton_wrapper() {
+        let dir = tempdir().unwrap();
+        let nested = dir.path().join("TJE3-Recomp");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("unins000.exe"), b"MZ").unwrap();
+        let exe = nested.join("TJE3.exe");
+        fs::write(&exe, b"MZ").unwrap();
+
+        let found = locate_windows_exe(dir.path(), Some("TJE3.exe")).unwrap();
+        assert_eq!(found, exe);
+
+        let script = build_proton_wrapper_script(dir.path(), &found, &["--fullscreen".into()]);
+        assert!(script.contains("umu-run"));
+        assert!(script.contains("STEAM_COMPAT_DATA_PATH"));
+        assert!(script.contains("TJE3.exe"));
+        assert!(script.contains("--fullscreen"));
     }
 }
