@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter};
 pub const DEFAULT_RELEASES_API_URL: &str =
     "https://api.github.com/repos/no5tyle/hand-compiled/releases/latest";
 pub const DEFAULT_RELEASES_LIST_URL: &str =
-    "https://api.github.com/repos/no5tyle/hand-compiled/releases?per_page=30";
+    "https://api.github.com/repos/no5tyle/hand-compiled/releases?per_page=100";
 pub const DEFAULT_RELEASE_BY_TAG_BASE: &str =
     "https://api.github.com/repos/no5tyle/hand-compiled/releases/tags";
 pub const EVENT_UPDATE_PROGRESS: &str = "updater:progress";
@@ -431,6 +431,11 @@ pub async fn list_update_channels() -> Result<Vec<UpdateChannelOption>, String> 
             commit_sha: sha,
             published_at: rel.published_at.clone(),
         });
+    }
+
+    // Put newest branch pre-releases first right below `main`
+    if channels.len() > 2 {
+        channels[1..].sort_by(|a, b| b.published_at.cmp(&a.published_at));
     }
 
     Ok(channels)
