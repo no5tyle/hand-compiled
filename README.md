@@ -17,7 +17,7 @@
     <img alt="Compatibility DB" src="https://img.shields.io/badge/Performance%20DB-Hand%20Compiled%20DB-2563eb?style=flat-square">
   </a>
   <a href="https://github.com/no5tyle/hand-compiled-catalog">
-    <img alt="Community Catalog" src="https://img.shields.io/badge/Catalog-21%20Ports%20%C2%B7%209%20Recompilers-171717?style=flat-square">
+    <img alt="Community Catalog" src="https://img.shields.io/badge/Catalog-22%20Ports%20%C2%B7%209%20Recompilers-171717?style=flat-square">
   </a>
   <img alt="Tauri 2 + Rust" src="https://img.shields.io/badge/Stack-Tauri%202%20%C2%B7%20Rust%20%C2%B7%20React-171717?style=flat-square">
   <a href="LICENSE">
@@ -27,16 +27,16 @@
 
 <p>
   <strong>A cross-distro Linux desktop &amp; handheld launcher for static game recompilations and native console ports.</strong><br />
-  Built for Steam Deck, Bazzite, SteamOS, CachyOS, and Linux desktops — packaged as a portable <code>.AppImage</code>.
+  Built for Steam Deck, ROG Ally, Legion Go, Bazzite, SteamOS, CachyOS, and Linux desktops — packaged as a portable <code>.AppImage</code>.
 </p>
 
 <p>
-  <a href="#highlights">Highlights</a> &nbsp;·&nbsp;
+  <a href="#features">Features</a> &nbsp;·&nbsp;
   <a href="#playable-ports--recompilers">Ports &amp; Recompilers</a> &nbsp;·&nbsp;
+  <a href="#user-file-folders">User Folders</a> &nbsp;·&nbsp;
   <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
-  <a href="#steam-deck--handheld-setup">Steam Deck</a> &nbsp;·&nbsp;
-  <a href="#manifest-format">Manifest Format</a> &nbsp;·&nbsp;
-  <a href="#branding">Branding</a>
+  <a href="#steam-deck--handheld-setup">Handheld Setup</a> &nbsp;·&nbsp;
+  <a href="#manifest-format">Manifest Format</a>
 </p>
 
 </div>
@@ -49,42 +49,52 @@
     <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/recompilers-light.png">
     <img alt="Hand Compiled UI Preview" src="assets/screenshots/recompilers-dark.png" width="92%">
   </picture>
-  <p><sub>Clean, gradient-free Light &amp; Dark Big Picture UI designed for 1280×800 handheld displays and full controller navigation.</sub></p>
+  <p><sub>Light &amp; Dark Big Picture interface built for 1280×800 handheld displays and full controller navigation.</sub></p>
 </div>
 
 ---
 
-## Highlights
+## Features
 
 <table>
   <tr>
     <td width="50%" valign="top">
       <h3>Controller-First Big Picture UI</h3>
-      <p>Full <strong>Web Gamepad API</strong> support (Steam Deck, Xbox, DualSense, generic Linux controllers) with analog deadzone, D-Pad repeat, and mirrored keyboard controls. Light, Dark, and System themes.</p>
+      <p>Full <strong>Web Gamepad API</strong> navigation (Steam Deck, Xbox, DualSense, generic Linux controllers) with analog deadzone, D-Pad repeat, and mirrored keyboard shortcuts across Light, Dark, and System themes.</p>
     </td>
     <td width="50%" valign="top">
-      <h3>One-Click Playable Game Ports</h3>
-      <p>Browse curated <strong>Ports</strong> (Zelda 64, Banjo, Star Fox 64, Goemon 64, Sonic Unleashed, Ship of Harkinian, SpaghettiKart) installed directly from official GitHub Releases, Flatpak bundles, or source build recipes.</p>
+      <h3>Playable Game Ports</h3>
+      <p>Install native Linux ports and static recompilations (SMM2 Recomp, Zelda 64, Banjo, Star Fox 64, Sonic Unleashed, Ship of Harkinian, OpenGOAL, and more) directly from official upstream releases, Flatpak bundles, or source build recipes.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>Immutable Distro &amp; Distrobox Runner</h3>
-      <p>Automatically detects <strong>Bazzite, SteamOS, Fedora Atomic, ChimeraOS, and NixOS</strong> and delegates CLI compilation to a configured Distrobox container while streaming <code>stdout</code>/<code>stderr</code> live.</p>
+      <p>Detects <strong>Bazzite, SteamOS, Fedora Atomic, ChimeraOS, and NixOS</strong> and delegates builds to a configured Distrobox container while streaming <code>stdout</code>/<code>stderr</code> live to the console.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>Cross-Distro Dependency Preflight</h3>
+      <p>Resolves declarative capabilities (<code>sdl3</code>, <code>vma</code>, <code>shaderc</code>, <code>lld</code>, <code>hactool</code>, <code>system-fonts</code>) for Fedora, Arch, and Debian, runs preflight checks, applies distro shims, and flags likely missing packages on build failures.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Standardized User File Folders</h3>
+      <p>Automatically scaffolds <code>~/HandCompiled/</code> (<code>roms/</code>, <code>bios/</code>, <code>keys/</code>, <code>firmware/</code>, <code>saves/</code>, <code>mods/</code>) on launch. File pickers open directly to the expected folder while letting you browse anywhere else.</p>
     </td>
     <td width="50%" valign="top">
       <h3>Steam Gaming Mode &amp; Artwork</h3>
-      <p>Pure-Rust binary <code>shortcuts.vdf</code> injector with CRC32 AppID calculation, <code>.bak</code> backups, atomic writes, and optional <strong>SteamGridDB</strong> cover/hero/logo sync directly into <code>config/grid/</code>.</p>
+      <p>Pure-Rust binary <code>shortcuts.vdf</code> injector with CRC32 AppID calculation, <code>.bak</code> backups, atomic writes, and optional <strong>SteamGridDB</strong> artwork sync into <code>config/grid/</code>.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>Kernel <code>vm.mmap_min_addr</code> Guard</h3>
-      <p>Probes <code>/proc/sys/vm/mmap_min_addr</code> and offers a one-click PolicyKit (<code>pkexec</code>) action to persist <code>vm.mmap_min_addr = 0</code> in <code>/etc/sysctl.d/99-recomp-mmap.conf</code> for low-address recomps.</p>
+      <p>Checks <code>/proc/sys/vm/mmap_min_addr</code> and offers a one-click PolicyKit (<code>pkexec</code>) action to persist <code>vm.mmap_min_addr = 0</code> in <code>/etc/sysctl.d/99-recomp-mmap.conf</code> for low-address console recomps.</p>
     </td>
     <td width="50%" valign="top">
-      <h3>Live Community Catalog</h3>
-      <p>Syncs new console recompilers and playable port recipes from <a href="https://github.com/no5tyle/hand-compiled-catalog">hand-compiled-catalog</a> without waiting for an AppImage release, with local offline caching.</p>
+      <h3>Live Community Catalog &amp; Benchmarks</h3>
+      <p>Syncs new ports, CLI recompilers, dependencies, and hardware/OS performance scores from <a href="https://github.com/no5tyle/hand-compiled-catalog">hand-compiled-catalog</a> with local offline caching.</p>
     </td>
   </tr>
 </table>
@@ -93,16 +103,33 @@
 
 ## Playable Ports & Recompilers
 
-Hand Compiled pulls its catalog from **[no5tyle/hand-compiled-catalog](https://github.com/no5tyle/hand-compiled-catalog)** (and ships a bundled offline fallback). Pull requests to add new tools or game ports go directly to the catalog repo.
+Hand Compiled syncs its catalog from **[no5tyle/hand-compiled-catalog](https://github.com/no5tyle/hand-compiled-catalog)** and ships an offline fallback. Pull requests to add new tools, ports, or dependencies go directly to the catalog repository.
 
 | Category | Included Targets |
 | :--- | :--- |
-| **Playable Game Ports (`Ports` — 21 Verified)** | **N64:** Zelda 64: Recompiled, Banjo: Recompiled, Star Fox 64: Recompiled, Mario Kart 64: Recompiled, Goemon 64: Recompiled, Dinosaur Planet: Recompiled, Perfect Dark, sm64coopdx, Ghostship, Ship of Harkinian, 2Ship2Harkinian, Starship, SpaghettiKart &nbsp;·&nbsp; **PS2:** OpenGOAL (Jak Trilogy) &nbsp;·&nbsp; **PS1:** REDRIVER2, Severed Chains, TRX (Tomb Raider I–II), DevilutionX &nbsp;·&nbsp; **Xbox 360:** Unleashed Recompiled &nbsp;·&nbsp; **Multi:** Sonic Mania (RSDKv5), Sonic 3 A.I.R. |
-| **Performance DB (`scores.json`)** | Hardware-aware community ratings (`Platinum`–`Borked`), avg FPS, and TDP synced inside **Ports** and browsable online at **[no5tyle.github.io/hand-compiled-catalog](https://no5tyle.github.io/hand-compiled-catalog/)** |
-| **CLI Recompilers (`Recompilers`)** | **Switch:** Switch2RECOMP &nbsp;·&nbsp; **PSP:** psprecomp &nbsp;·&nbsp; **PS1:** psxrecomp &nbsp;·&nbsp; **PS2:** PS2Recomp &nbsp;·&nbsp; **PS3:** ps3recomp &nbsp;·&nbsp; **PS4:** PS4Recomp &nbsp;·&nbsp; **N64:** N64Recomp &nbsp;·&nbsp; **GameCube/Wii:** GekkoRecomp &nbsp;·&nbsp; **Xbox 360:** XenonRecomp |
+| **Playable Game Ports (`Ports` — 22 Entries)** | **Switch:** SMM2 Recomp &nbsp;·&nbsp; **N64:** Zelda 64: Recompiled, Banjo: Recompiled, Star Fox 64: Recompiled, Mario Kart 64: Recompiled, Goemon 64: Recompiled, Dinosaur Planet: Recompiled, Perfect Dark, sm64coopdx, Ghostship, Ship of Harkinian, 2Ship2Harkinian, Starship, SpaghettiKart &nbsp;·&nbsp; **PS2:** OpenGOAL (Jak Trilogy) &nbsp;·&nbsp; **PS1:** REDRIVER2, Severed Chains, TRX (Tomb Raider I–II), DevilutionX &nbsp;·&nbsp; **Xbox 360:** Unleashed Recompiled &nbsp;·&nbsp; **Multi:** Sonic Mania (RSDKv5), Sonic 3 A.I.R. |
+| **Performance DB (`scores.json`)** | Hardware-aware community ratings (`Platinum`–`Borked`), avg FPS, and TDP synced inside **Ports** and browsable at **[no5tyle.github.io/hand-compiled-catalog](https://no5tyle.github.io/hand-compiled-catalog/)** |
+| **CLI Recompilers (`Recompilers` — 9 Tools)** | **Switch:** Switch2RECOMP &nbsp;·&nbsp; **PSP:** psprecomp &nbsp;·&nbsp; **PS1:** psxrecomp &nbsp;·&nbsp; **PS2:** PS2Recomp &nbsp;·&nbsp; **PS3:** ps3recomp &nbsp;·&nbsp; **PS4:** PS4Recomp &nbsp;·&nbsp; **N64:** N64Recomp &nbsp;·&nbsp; **GameCube/Wii:** GekkoRecomp &nbsp;·&nbsp; **Xbox 360:** XenonRecomp |
 
 > [!NOTE]
-> Hand Compiled never bundles copyrighted ROMs, BIOS files, encryption keys, or third-party recompiler binaries. You supply your own legally dumped game files; tools and port binaries are fetched from their official upstream repositories.
+> Hand Compiled never bundles copyrighted ROMs, BIOS files, encryption keys, firmware, or third-party recompiler binaries. You supply your own legally dumped game files; tools and port binaries are fetched from their official upstream repositories.
+
+---
+
+## User File Folders
+
+On first launch, Hand Compiled scaffolds a default user folder structure at `~/HandCompiled/` (customizable in **Settings → General**, with a **Re-scaffold** button to recreate any missing subdirectories):
+
+| Token | Default Path | Purpose |
+| :--- | :--- | :--- |
+| `$ROMS` / `$ROM` | `~/HandCompiled/roms/<console>/` | Game ROMs, ISOs, and extracted dumps (`switch/`, `n64/`, `ps1/`, `ps2/`, `ps3/`, `ps4/`, `psp/`, `gamecube/`, `wii/`, `xbox360/`, `multi/`) |
+| `$BIOS` | `~/HandCompiled/bios/` | Console BIOS images |
+| `$KEYS` | `~/HandCompiled/keys/` | Encryption keys (e.g. `prod.keys`) |
+| `$FIRMWARE` | `~/HandCompiled/firmware/` | Console firmware dumps (e.g. `firmware/switch/` for Switch NCAs) |
+| `$SAVES` | `~/HandCompiled/saves/` | Shared save data and exports |
+| `$MODS` | `~/HandCompiled/mods/` | Texture packs and LayeredFS mods |
+
+When installing a port or configuring a recompiler, file pickers open directly to the matching folder token and auto-detect known filenames (such as `prod.keys` in `$KEYS`), while still letting you navigate to any other directory or external drive.
 
 ---
 
@@ -110,7 +137,7 @@ Hand Compiled pulls its catalog from **[no5tyle/hand-compiled-catalog](https://g
 
 ### Download Portable AppImage
 
-Grab the latest **`Hand-Compiled-Linux-AppImage`** build from [GitHub Actions](https://github.com/no5tyle/hand-compiled/actions/workflows/build-appimage.yml):
+Grab the latest **`Hand-Compiled-Linux-AppImage`** artifact from [GitHub Actions](https://github.com/no5tyle/hand-compiled/actions/workflows/build-appimage.yml):
 
 ```bash
 chmod +x Hand*.AppImage
@@ -133,8 +160,8 @@ chmod +x Hand*.AppImage
 ## Steam Deck & Handheld Setup
 
 1. Add the `.AppImage` to Steam from Desktop Mode (**Right-click → Add to Steam**).
-2. Switch to **Gaming Mode** and launch—Hand Compiled automatically detects Gamescope (`GAMESCOPE_WAYLAND_DISPLAY`) and applies WebKitGTK DMA-BUF mitigations with **zero manual Launch Options required**.
-3. Use standard gamepad controls:
+2. Switch to **Gaming Mode** and launch — Hand Compiled detects Gamescope (`GAMESCOPE_WAYLAND_DISPLAY`) and applies WebKitGTK DMA-BUF mitigations automatically with no manual Launch Options required.
+3. Navigate with standard gamepad controls:
 
 | Input | Action |
 | :--- | :--- |
@@ -186,7 +213,7 @@ npm ci
 # Development mode
 npm run tauri:dev
 
-# Run Rust unit tests (23 tests)
+# Run Rust unit tests (31 tests)
 cd src-tauri && cargo test
 
 # Package portable Linux AppImage
@@ -199,7 +226,7 @@ cd src-tauri && cargo test
 
 ## Branding
 
-Vector `.svg` sources and ready-to-upload `.png` files for Discord and documentation live in [`assets/branding/`](assets/branding/):
+Vector `.svg` sources and ready-to-upload `.png` assets for Discord and documentation live in [`assets/branding/`](assets/branding/):
 
 | Asset | Dimensions | Usage |
 | :--- | :--- | :--- |
