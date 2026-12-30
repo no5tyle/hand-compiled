@@ -14,7 +14,10 @@
     <img alt="Linux AppImage CI" src="https://img.shields.io/github/actions/workflow/status/no5tyle/hand-compiled/build-appimage.yml?branch=main&label=Linux%20AppImage&style=flat-square&color=10b981">
   </a>
   <a href="https://no5tyle.github.io/hand-compiled-catalog/">
-    <img alt="Compatibility DB" src="https://img.shields.io/badge/Performance%20DB-Hand%20Compiled%20DB-2563eb?style=flat-square">
+    <img alt="Compatibility DB" src="https://img.shields.io/badge/Website-Hand%20Compiled%20DB-2563eb?style=flat-square">
+  </a>
+  <a href="https://discord.gg/7kH6V2SfUG">
+    <img alt="Discord Community" src="https://img.shields.io/badge/Discord-Join%20Server-5865F2?style=flat-square">
   </a>
   <a href="https://github.com/no5tyle/hand-compiled-catalog#playable-game-ports">
     <img alt="Ports count" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fno5tyle%2Fhand-compiled-catalog%2Fmain%2Fcatalog.json&query=%24.ports.length&label=Ports&style=flat-square&color=171717">
