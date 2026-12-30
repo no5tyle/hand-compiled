@@ -51,12 +51,51 @@
 
 <div align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/recompilers-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/recompilers-light.png">
-    <img alt="Hand Compiled UI Preview" src="assets/screenshots/recompilers-dark.png" width="92%">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/ports-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/ports-light.png">
+    <img alt="Hand Compiled Playable Ports view" src="assets/screenshots/ports-dark.png" width="92%">
   </picture>
   <p><sub>Light &amp; Dark Big Picture interface built for 1280×800 handheld displays and full controller navigation.</sub></p>
 </div>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/recompilers-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/recompilers-light.png">
+        <img alt="CLI Recompilers with NSP extraction and artwork search" src="assets/screenshots/recompilers-dark.png" width="100%">
+      </picture>
+      <sub><strong>CLI Recompilers</strong> — Dependency preflight, <code>.NSP</code> auto-extraction, and Steam artwork search</sub>
+    </td>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/library-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/library-light.png">
+        <img alt="Installed standalone game library" src="assets/screenshots/library-dark.png" width="100%">
+      </picture>
+      <sub><strong>Library</strong> — Installed ports and recompilations with one-click Steam Grid injection</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/ports-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/ports-light.png">
+        <img alt="Playable Game Ports catalog" src="assets/screenshots/ports-dark.png" width="100%">
+      </picture>
+      <sub><strong>Playable Ports</strong> — Upstream release installer with cover art and <code>$ROMS</code> folder pickers</sub>
+    </td>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/settings-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/settings-light.png">
+        <img alt="Settings with AppImage self-updater and scaffolded folders" src="assets/screenshots/settings-dark.png" width="100%">
+      </picture>
+      <sub><strong>Settings</strong> — Built-in AppImage self-updater and <code>~/HandCompiled</code> folder scaffolding</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
