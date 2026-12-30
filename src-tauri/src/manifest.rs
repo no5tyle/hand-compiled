@@ -414,104 +414,36 @@ pub fn library_store_path() -> PathBuf {
     default_data_dir().join("library.json")
 }
 
-/// Curated catalog combining the remote/cached recompiler registry (with bundled offline fallback
-/// synced from `no5tyle/hand-compiled-catalog`) plus example standalone entries.
+const LEGACY_SAMPLE_IDS: [&str; 3] = [
+    "zelda64-recomp-sample",
+    "unleashed-recomp-sample",
+    "starfox64-recomp-sample",
+];
+
+/// Removes legacy placeholder sample standalone entries from an existing `library.json`
+/// unless their configured binary actually exists on disk.
+fn prune_uninstalled_legacy_samples(entries: &mut Vec<RecompManifest>) -> bool {
+    let before = entries.len();
+    entries.retain(|m| {
+        if m.mode != RecompMode::Standalone || !LEGACY_SAMPLE_IDS.contains(&m.id.as_str()) {
+            return true;
+        }
+        m.standalone
+            .as_ref()
+            .map(|s| {
+                let expanded = shellexpand::tilde(&s.binary_path).into_owned();
+                Path::new(&expanded).exists()
+            })
+            .unwrap_or(false)
+    });
+    entries.len() != before
+}
+
+/// Curated catalog of CLI recompilers (remote/cached registry with bundled offline fallback
+/// synced from `no5tyle/hand-compiled-catalog`). Standalone games are added only when
+/// actually installed, compiled, imported, or discovered via `recomplauncher.json`.
 pub fn builtin_starter_manifests() -> Vec<RecompManifest> {
-    let mut entries = crate::catalog::load_cached_or_fallback_recompilers();
-    entries.extend(vec![
-        // --- Example Standalone Pre-Built Recomps ---
-        RecompManifest {
-            schema_version: 1,
-            id: "zelda64-recomp-sample".to_string(),
-            name: "Zelda 64: Recompiled".to_string(),
-            game_title: Some("Majora's Mask".to_string()),
-            platform: "N64".to_string(),
-            version: "1.2.1".to_string(),
-            description: "Standalone pre-built N64 static recompilation with native widescreen, high framerate, RT64 Vulkan renderer, and full controller support.".to_string(),
-            author: Some("Zelda64Recomp".to_string()),
-            repo_url: Some("https://github.com/Zelda64Recomp/Zelda64Recomp".to_string()),
-            cover_art: None,
-            hero_art: None,
-            logo_art: None,
-            icon: None,
-            mode: RecompMode::Standalone,
-            requires_mmap_min_addr_zero: false,
-            tags: vec!["N64".to_string(), "Standalone".to_string()],
-            artwork_source: None,
-            dependencies: EntryDependencies::default(),
-            standalone: Some(StandaloneConfig {
-                binary_path: "~/.local/share/hand-compiled/recomps/Zelda64Recomp/Zelda64Recompiled".to_string(),
-                working_dir: Some("~/.local/share/hand-compiled/recomps/Zelda64Recomp".to_string()),
-                launch_args: vec![],
-                env: HashMap::new(),
-                build_command: None,
-                build_args: vec![],
-            }),
-            recompiler: None,
-            manifest_path: None,
-        },
-        RecompManifest {
-            schema_version: 1,
-            id: "unleashed-recomp-sample".to_string(),
-            name: "Unleashed Recompiled".to_string(),
-            game_title: Some("Sonic Unleashed".to_string()),
-            platform: "Xbox 360".to_string(),
-            version: "1.0.3".to_string(),
-            description: "Pre-built Xbox 360 static recompilation. Requires vm.mmap_min_addr=0 on Linux to map low console virtual addresses.".to_string(),
-            author: Some("hedge-dev".to_string()),
-            repo_url: Some("https://github.com/hedge-dev/UnleashedRecomp".to_string()),
-            cover_art: None,
-            hero_art: None,
-            logo_art: None,
-            icon: None,
-            mode: RecompMode::Standalone,
-            requires_mmap_min_addr_zero: true,
-            tags: vec!["Xbox 360".to_string(), "Standalone".to_string()],
-            artwork_source: None,
-            dependencies: EntryDependencies::default(),
-            standalone: Some(StandaloneConfig {
-                binary_path: "~/.local/share/hand-compiled/recomps/UnleashedRecomp/UnleashedRecomp".to_string(),
-                working_dir: Some("~/.local/share/hand-compiled/recomps/UnleashedRecomp".to_string()),
-                launch_args: vec![],
-                env: HashMap::new(),
-                build_command: Some("cmake".to_string()),
-                build_args: vec!["--build".to_string(), "build".to_string(), "--parallel".to_string()],
-            }),
-            recompiler: None,
-            manifest_path: None,
-        },
-        RecompManifest {
-            schema_version: 1,
-            id: "starfox64-recomp-sample".to_string(),
-            name: "Starship".to_string(),
-            game_title: Some("Star Fox 64".to_string()),
-            platform: "N64".to_string(),
-            version: "1.0.0".to_string(),
-            description: "Native Linux desktop and handheld port loaded from a recomplauncher.json manifest with 60 FPS and analog controller support.".to_string(),
-            author: Some("HarbourMasters".to_string()),
-            repo_url: Some("https://github.com/HarbourMasters/Starship".to_string()),
-            cover_art: None,
-            hero_art: None,
-            logo_art: None,
-            icon: None,
-            mode: RecompMode::Standalone,
-            requires_mmap_min_addr_zero: false,
-            tags: vec!["N64".to_string(), "Standalone".to_string()],
-            artwork_source: None,
-            dependencies: EntryDependencies::default(),
-            standalone: Some(StandaloneConfig {
-                binary_path: "~/.local/share/hand-compiled/recomps/Starship/Starship.appimage".to_string(),
-                working_dir: Some("~/.local/share/hand-compiled/recomps/Starship".to_string()),
-                launch_args: vec![],
-                env: HashMap::new(),
-                build_command: None,
-                build_args: vec![],
-            }),
-            recompiler: None,
-            manifest_path: None,
-        },
-    ]);
-    entries
+    crate::catalog::load_cached_or_fallback_recompilers()
 }
 
 /// Load persisted library entries and merge any discovered `recomplauncher.json` files
@@ -526,6 +458,10 @@ pub fn load_library(scan_dirs: &[String]) -> Vec<RecompManifest> {
             defaults
         }
     };
+
+    if prune_uninstalled_legacy_samples(&mut entries) {
+        let _ = save_library(&entries);
+    }
 
     for dir_str in scan_dirs {
         let expanded = shellexpand::tilde(dir_str).into_owned();
@@ -720,5 +656,62 @@ mod tests {
         assert_eq!(scanned[0].id, "starfox64-recomp");
         let bin = &scanned[0].standalone.as_ref().unwrap().binary_path;
         assert!(bin.ends_with("starfox-recomp/./StarFox64Recompiled") || bin.ends_with("starfox-recomp/StarFox64Recompiled"));
+    }
+
+    #[test]
+    fn starter_library_contains_no_uninstalled_sample_games() {
+        let starters = builtin_starter_manifests();
+        assert!(
+            starters.iter().all(|m| m.mode == RecompMode::CliRecompiler),
+            "Starter manifests should not prepopulate uninstalled standalone games"
+        );
+    }
+
+    #[test]
+    fn prunes_legacy_sample_entries_when_binary_missing() {
+        let dir = tempdir().unwrap();
+        let existing_bin = dir.path().join("RealBinary");
+        fs::write(&existing_bin, b"ok").unwrap();
+
+        let make_entry = |id: &str, bin: &str| RecompManifest {
+            schema_version: 1,
+            id: id.to_string(),
+            name: id.to_string(),
+            game_title: None,
+            platform: "N64".to_string(),
+            version: "1.0.0".to_string(),
+            description: String::new(),
+            author: None,
+            repo_url: None,
+            cover_art: None,
+            hero_art: None,
+            logo_art: None,
+            icon: None,
+            mode: RecompMode::Standalone,
+            requires_mmap_min_addr_zero: false,
+            tags: vec![],
+            artwork_source: None,
+            dependencies: EntryDependencies::default(),
+            standalone: Some(StandaloneConfig {
+                binary_path: bin.to_string(),
+                working_dir: None,
+                launch_args: vec![],
+                env: HashMap::new(),
+                build_command: None,
+                build_args: vec![],
+            }),
+            recompiler: None,
+            manifest_path: None,
+        };
+
+        let mut entries = vec![
+            make_entry("zelda64-recomp-sample", "/nonexistent/Zelda64Recompiled"),
+            make_entry("unleashed-recomp-sample", "/nonexistent/UnleashedRecomp"),
+            make_entry("banjo-recompiled", existing_bin.to_str().unwrap()),
+        ];
+
+        assert!(prune_uninstalled_legacy_samples(&mut entries));
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, "banjo-recompiled");
     }
 }
