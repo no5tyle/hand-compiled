@@ -61,7 +61,13 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
       return;
     }
     let active = true;
-    const lines = logs.map((l) => l.line);
+    const lines = logs
+      .filter((l) => l.stream !== "system")
+      .map((l) => l.line);
+    if (lines.length === 0) {
+      setDepHints([]);
+      return;
+    }
     api
       .diagnoseBuildLogs(lines)
       .then((hints) => {

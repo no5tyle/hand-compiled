@@ -647,8 +647,23 @@ pub async fn run_dependency_preflight(
         cfg,
     );
 
+    if plan.via_distrobox {
+        if let Some(ref container) = plan.container {
+            let (has_db, exists) = crate::distro::check_distrobox_container(container);
+            if !has_db {
+                return Err("Distrobox is not installed on this system.".to_string());
+            }
+            if !exists {
+                return Err(format!(
+                    "Distrobox container '{container}' has not been created yet — it will be created automatically when you click Install Tool or Compile."
+                ));
+            }
+        }
+    }
+
     let out = Command::new(&plan.program)
         .args(&plan.args)
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()

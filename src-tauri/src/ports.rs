@@ -665,8 +665,15 @@ async fn run_port_install_pipeline(
             );
             emit_log(app, job_id, "system", format!("$ {}", plan.preview));
 
+            if plan.via_distrobox {
+                if let Some(ref container) = plan.container {
+                    crate::runner::ensure_distrobox_container_ready(app, job_id, container).await?;
+                }
+            }
+
             let out = Command::new(&plan.program)
                 .args(&plan.args)
+                .stdin(Stdio::null())
                 .output()
                 .await
                 .map_err(|e| format!("Failed to run build recipe: {e}"))?;

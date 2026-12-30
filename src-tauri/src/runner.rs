@@ -12,7 +12,9 @@ use tokio::sync::{oneshot, Mutex};
 use uuid::Uuid;
 
 use crate::config::LauncherConfig;
-use crate::distro::SystemEnvironment;
+use crate::distro::{
+    check_distrobox_container, SystemEnvironment, DEFAULT_DISTROBOX_IMAGE,
+};
 use crate::manifest::{
     discover_compiled_binary, load_library, normalize_recompiler_inputs, render_args_template,
     render_string_template, save_library, upsert_manifest_in_vec, write_generated_manifest,
@@ -194,7 +196,9 @@ pub fn build_execution_plan(
 fn shell_preview_args(args: &[String]) -> String {
     args.iter()
         .map(|a| {
-            if a.contains(' ') {
+            if a.contains('\n') {
+                "\"<shell script>\"".to_string()
+            } else if a.contains(' ') {
                 format!("\"{a}\"")
             } else {
                 a.clone()
@@ -202,6 +206,129 @@ fn shell_preview_args(args: &[String]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Ensures the configured Distrobox container exists before `distrobox enter` is invoked.
+/// If missing, streams `distrobox create --name <container> --image <image> --yes` live
+/// to the Console so immutable OS users (Bazzite / SteamOS) never hit an interactive `[Y/n]` prompt.
+pub async fn ensure_distrobox_container_ready(
+    app: &AppHandle,
+    job_id: &str,
+    container: &str,
+) -> Result<(), String> {
+    let (has_db, exists) = check_distrobox_container(container);
+    if !has_db {
+        return Err(
+            "Distrobox is not installed on this system. Install distrobox or disable Distrobox delegation in Settings -> Advanced."
+                .to_string(),
+        );
+    }
+    if exists {
+        return Ok(());
+    }
+
+    let emit_sys = |line: String| {
+        let _ = app.emit(
+            EVENT_JOB_LOG,
+            JobLogEvent {
+                job_id: job_id.to_string(),
+                stream: "system".to_string(),
+                line,
+                timestamp: Utc::now().to_rfc3339(),
+            },
+        );
+    };
+
+    emit_sys(format!(
+        "Distrobox container '{container}' not found — creating it from {DEFAULT_DISTROBOX_IMAGE} (first run may take 1–2 minutes)..."
+    ));
+    emit_sys(format!(
+        "$ distrobox create --name {container} --image {DEFAULT_DISTROBOX_IMAGE} --yes"
+    ));
+
+    let mut create_cmd = Command::new("distrobox");
+    create_cmd
+        .args([
+            "create",
+            "--name",
+            container,
+            "--image",
+            DEFAULT_DISTROBOX_IMAGE,
+            "--yes",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    let mut child = create_cmd
+        .spawn()
+        .map_err(|e| format!("Failed to start 'distrobox create': {e}"))?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    let stdout_task = stdout.map(|out| {
+        let app_clone = app.clone();
+        let jid = job_id.to_string();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(out).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = app_clone.emit(
+                    EVENT_JOB_LOG,
+                    JobLogEvent {
+                        job_id: jid.clone(),
+                        stream: "stdout".to_string(),
+                        line,
+                        timestamp: Utc::now().to_rfc3339(),
+                    },
+                );
+            }
+        })
+    });
+
+    let stderr_task = stderr.map(|err| {
+        let app_clone = app.clone();
+        let jid = job_id.to_string();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(err).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = app_clone.emit(
+                    EVENT_JOB_LOG,
+                    JobLogEvent {
+                        job_id: jid.clone(),
+                        stream: "stderr".to_string(),
+                        line,
+                        timestamp: Utc::now().to_rfc3339(),
+                    },
+                );
+            }
+        })
+    });
+
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| format!("Error waiting for 'distrobox create': {e}"))?;
+
+    if let Some(t) = stdout_task {
+        let _ = t.await;
+    }
+    if let Some(t) = stderr_task {
+        let _ = t.await;
+    }
+
+    if !status.success() {
+        return Err(format!(
+            "Failed to create Distrobox container '{container}' (exit code {:?}).",
+            status.code()
+        ));
+    }
+
+    emit_sys(format!(
+        "Distrobox container '{container}' created successfully. Continuing..."
+    ));
+    Ok(())
 }
 
 /// Start a CLI recompiler job (e.g., Switch2RECOMP) and stream stdout/stderr to the Tauri UI.
@@ -384,26 +511,6 @@ async fn spawn_streaming_job(
 ) -> Result<String, String> {
     let job_id = Uuid::new_v4().to_string();
 
-    let mut cmd = Command::new(&plan.program);
-    cmd.args(&plan.args)
-        .envs(&plan.env)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-
-    if let Some(ref wd) = plan.working_dir {
-        if !wd.is_empty() && std::path::Path::new(wd).is_dir() {
-            cmd.current_dir(wd);
-        }
-    }
-
-    let mut child = cmd.spawn().map_err(|e| {
-        format!(
-            "Failed to start '{}' ({}): {e}",
-            plan.program, plan.preview
-        )
-    })?;
-
     let started = JobStartedEvent {
         job_id: job_id.clone(),
         manifest_id: manifest_id.clone(),
@@ -440,9 +547,6 @@ async fn spawn_streaming_job(
         },
     );
 
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-
     let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
     {
         let mut guard = jobs.cancel_handles.lock().await;
@@ -454,6 +558,92 @@ async fn spawn_streaming_job(
 
     tokio::spawn(async move {
         let started_instant = Instant::now();
+
+        if plan.via_distrobox {
+            if let Some(ref container) = plan.container {
+                if let Err(err_msg) =
+                    ensure_distrobox_container_ready(&app, &job_id_bg, container).await
+                {
+                    let _ = app.emit(
+                        EVENT_JOB_LOG,
+                        JobLogEvent {
+                            job_id: job_id_bg.clone(),
+                            stream: "stderr".to_string(),
+                            line: err_msg,
+                            timestamp: Utc::now().to_rfc3339(),
+                        },
+                    );
+                    {
+                        let mut guard = jobs_bg.cancel_handles.lock().await;
+                        guard.remove(&job_id_bg);
+                    }
+                    let _ = app.emit(
+                        EVENT_JOB_FINISHED,
+                        JobFinishedEvent {
+                            job_id: job_id_bg,
+                            manifest_id,
+                            exit_code: Some(1),
+                            success: false,
+                            cancelled: false,
+                            duration_ms: started_instant.elapsed().as_millis() as u64,
+                            output_binary: None,
+                            registered_manifest: None,
+                        },
+                    );
+                    return;
+                }
+            }
+        }
+
+        let mut cmd = Command::new(&plan.program);
+        cmd.args(&plan.args)
+            .envs(&plan.env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        if let Some(ref wd) = plan.working_dir {
+            if !wd.is_empty() && std::path::Path::new(wd).is_dir() {
+                cmd.current_dir(wd);
+            }
+        }
+
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = app.emit(
+                    EVENT_JOB_LOG,
+                    JobLogEvent {
+                        job_id: job_id_bg.clone(),
+                        stream: "stderr".to_string(),
+                        line: format!("Failed to start '{}' ({}): {e}", plan.program, plan.preview),
+                        timestamp: Utc::now().to_rfc3339(),
+                    },
+                );
+                {
+                    let mut guard = jobs_bg.cancel_handles.lock().await;
+                    guard.remove(&job_id_bg);
+                }
+                let _ = app.emit(
+                    EVENT_JOB_FINISHED,
+                    JobFinishedEvent {
+                        job_id: job_id_bg,
+                        manifest_id,
+                        exit_code: Some(1),
+                        success: false,
+                        cancelled: false,
+                        duration_ms: started_instant.elapsed().as_millis() as u64,
+                        output_binary: None,
+                        registered_manifest: None,
+                    },
+                );
+                return;
+            }
+        };
+
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
 
         let stdout_task = stdout.map(|out| {
             let app_clone = app.clone();

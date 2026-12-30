@@ -95,6 +95,8 @@ pub fn build_nsp_extract_and_recomp_script(
         "HACTOOL=\"\"".to_string(),
         "if command -v hactool >/dev/null 2>&1; then".to_string(),
         "  HACTOOL=\"$(command -v hactool)\"".to_string(),
+        "elif [ -x \"$HOME/.local/share/hand-compiled/tools/bin/hactool\" ]; then".to_string(),
+        "  HACTOOL=\"$HOME/.local/share/hand-compiled/tools/bin/hactool\"".to_string(),
         "elif [ -x \"$HOME/.local/bin/hactool\" ]; then".to_string(),
         "  HACTOOL=\"$HOME/.local/bin/hactool\"".to_string(),
         "elif [ -x \"/usr/local/bin/hactool\" ]; then".to_string(),
@@ -102,7 +104,7 @@ pub fn build_nsp_extract_and_recomp_script(
         "elif [ -x \"$HOME/.local/share/hand-compiled/tools/hactool/hactool\" ]; then".to_string(),
         "  HACTOOL=\"$HOME/.local/share/hand-compiled/tools/hactool/hactool\"".to_string(),
         "else".to_string(),
-        "  echo \"ERROR: hactool not found in PATH or ~/.local/bin. Install hactool from the Dependencies panel first.\" >&2".to_string(),
+        "  echo \"ERROR: hactool not found in PATH or ~/.local/share/hand-compiled/tools/bin. Click Install Tool on Switch2RECOMP first.\" >&2".to_string(),
         "  exit 1".to_string(),
         "fi".to_string(),
         "".to_string(),
@@ -221,6 +223,7 @@ mod tests {
             "/home/deck/HandCompiled/roms/switch/My Game.nsp",
         );
 
+        assert!(script.contains("$HOME/.local/share/hand-compiled/tools/bin/hactool"));
         assert!(script.contains("-t pfs0 --outdir=\"$WORK_BASE\" \"$BASE_NSP\""));
         assert!(script.contains("--exefsdir=\"$EXTRACTED_DIR/exefs\" --romfsdir=\"$EXTRACTED_DIR/romfs\" \"$BASE_PROG\""));
         assert!(!script.contains("--basenca="));

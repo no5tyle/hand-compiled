@@ -163,6 +163,8 @@ pub fn parse_distrobox_list(stdout: &str) -> Vec<DistroboxContainer> {
     containers
 }
 
+pub const DEFAULT_DISTROBOX_IMAGE: &str = "registry.fedoraproject.org/fedora-toolbox:42";
+
 pub fn list_distrobox_containers() -> (bool, Vec<DistroboxContainer>) {
     let output = Command::new("distrobox")
         .args(["list", "--no-color"])
@@ -176,6 +178,13 @@ pub fn list_distrobox_containers() -> (bool, Vec<DistroboxContainer>) {
         Ok(_) => (true, Vec::new()),
         Err(_) => (false, Vec::new()),
     }
+}
+
+/// Returns `(has_distrobox, container_exists)` for the specified container name.
+pub fn check_distrobox_container(name: &str) -> (bool, bool) {
+    let (has_db, containers) = list_distrobox_containers();
+    let exists = containers.iter().any(|c| c.name == name);
+    (has_db, exists)
 }
 
 pub fn detect_hardware_profile(
