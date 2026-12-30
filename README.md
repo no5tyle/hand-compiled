@@ -16,8 +16,11 @@
   <a href="https://no5tyle.github.io/hand-compiled-catalog/">
     <img alt="Compatibility DB" src="https://img.shields.io/badge/Performance%20DB-Hand%20Compiled%20DB-2563eb?style=flat-square">
   </a>
-  <a href="https://github.com/no5tyle/hand-compiled-catalog">
-    <img alt="Community Catalog" src="https://img.shields.io/badge/Catalog-22%20Ports%20%C2%B7%209%20Recompilers-171717?style=flat-square">
+  <a href="https://github.com/no5tyle/hand-compiled-catalog#playable-game-ports">
+    <img alt="Ports count" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fno5tyle%2Fhand-compiled-catalog%2Fmain%2Fcatalog.json&query=%24.ports.length&label=Ports&style=flat-square&color=171717">
+  </a>
+  <a href="https://github.com/no5tyle/hand-compiled-catalog#generic-cli-recompilers">
+    <img alt="Recompilers count" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fno5tyle%2Fhand-compiled-catalog%2Fmain%2Fcatalog.json&query=%24.recompilers.length&label=Recompilers&style=flat-square&color=171717">
   </a>
   <img alt="Tauri 2 + Rust" src="https://img.shields.io/badge/Stack-Tauri%202%20%C2%B7%20Rust%20%C2%B7%20React-171717?style=flat-square">
   <a href="LICENSE">
@@ -105,11 +108,11 @@
 
 Hand Compiled syncs its catalog from **[no5tyle/hand-compiled-catalog](https://github.com/no5tyle/hand-compiled-catalog)** and ships an offline fallback. Pull requests to add new tools, ports, or dependencies go directly to the catalog repository.
 
-| Category | Included Targets |
+| Category | Highlights |
 | :--- | :--- |
-| **Playable Game Ports (`Ports` — 22 Entries)** | **Switch:** SMM2 Recomp &nbsp;·&nbsp; **N64:** Zelda 64: Recompiled, Banjo: Recompiled, Star Fox 64: Recompiled, Mario Kart 64: Recompiled, Goemon 64: Recompiled, Dinosaur Planet: Recompiled, Perfect Dark, sm64coopdx, Ghostship, Ship of Harkinian, 2Ship2Harkinian, Starship, SpaghettiKart &nbsp;·&nbsp; **PS2:** OpenGOAL (Jak Trilogy) &nbsp;·&nbsp; **PS1:** REDRIVER2, Severed Chains, TRX (Tomb Raider I–II), DevilutionX &nbsp;·&nbsp; **Xbox 360:** Unleashed Recompiled &nbsp;·&nbsp; **Multi:** Sonic Mania (RSDKv5), Sonic 3 A.I.R. |
+| **Playable Game Ports (`Ports`)** | **Switch:** SMM2 Recomp &nbsp;·&nbsp; **N64:** Zelda 64: Recompiled, Banjo: Recompiled, Star Fox 64: Recompiled, Mario Kart 64: Recompiled, Goemon 64: Recompiled, Dinosaur Planet: Recompiled, Perfect Dark, sm64coopdx, Ship of Harkinian, 2Ship2Harkinian, Starship, SpaghettiKart &nbsp;·&nbsp; **PS2:** OpenGOAL &nbsp;·&nbsp; **PS1:** REDRIVER2, Severed Chains, TRX, DevilutionX &nbsp;·&nbsp; **Xbox 360:** Unleashed Recompiled &nbsp;·&nbsp; **Multi:** Sonic Mania, Sonic 3 A.I.R. — [full live list](https://github.com/no5tyle/hand-compiled-catalog#playable-game-ports) |
 | **Performance DB (`scores.json`)** | Hardware-aware community ratings (`Platinum`–`Borked`), avg FPS, and TDP synced inside **Ports** and browsable at **[no5tyle.github.io/hand-compiled-catalog](https://no5tyle.github.io/hand-compiled-catalog/)** |
-| **CLI Recompilers (`Recompilers` — 9 Tools)** | **Switch:** Switch2RECOMP &nbsp;·&nbsp; **PSP:** psprecomp &nbsp;·&nbsp; **PS1:** psxrecomp &nbsp;·&nbsp; **PS2:** PS2Recomp &nbsp;·&nbsp; **PS3:** ps3recomp &nbsp;·&nbsp; **PS4:** PS4Recomp &nbsp;·&nbsp; **N64:** N64Recomp &nbsp;·&nbsp; **GameCube/Wii:** GekkoRecomp &nbsp;·&nbsp; **Xbox 360:** XenonRecomp |
+| **CLI Recompilers (`Recompilers`)** | **Switch:** Switch2RECOMP &nbsp;·&nbsp; **PSP:** psprecomp &nbsp;·&nbsp; **PS1:** psxrecomp &nbsp;·&nbsp; **PS2:** PS2Recomp &nbsp;·&nbsp; **PS3:** ps3recomp &nbsp;·&nbsp; **PS4:** PS4Recomp &nbsp;·&nbsp; **N64:** N64Recomp &nbsp;·&nbsp; **GameCube/Wii:** GekkoRecomp &nbsp;·&nbsp; **Xbox 360:** XenonRecomp — [full live list](https://github.com/no5tyle/hand-compiled-catalog#generic-cli-recompilers) |
 
 > [!NOTE]
 > Hand Compiled never bundles copyrighted ROMs, BIOS files, encryption keys, firmware, or third-party recompiler binaries. You supply your own legally dumped game files; tools and port binaries are fetched from their official upstream repositories.
