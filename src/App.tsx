@@ -1030,7 +1030,7 @@ export default function App() {
                 tags: [tool.platform, "Recomp"],
               });
             }}
-            onPickPath={async (kind, title, defaultDirToken) => {
+            onPickPath={async (kind, title, defaultDirToken, extensions) => {
               const resolvedDefault = defaultDirToken
                 ? await api.resolveUserFolderToken(defaultDirToken).catch(() => null)
                 : null;
@@ -1038,6 +1038,10 @@ export default function App() {
                 directory: kind === "directory",
                 title,
                 defaultPath: resolvedDefault,
+                filters:
+                  extensions && extensions.length > 0
+                    ? [{ name: title, extensions }]
+                    : undefined,
               });
             }}
           />
