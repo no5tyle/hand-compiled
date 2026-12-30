@@ -51,6 +51,7 @@ interface PortsViewProps {
 const STRATEGY_LABEL: Record<GamePortRecipe["install"]["strategy"], string> = {
   github_release: "Official Linux Release",
   github_release_flatpak: "Official Flatpak Bundle",
+  windows_proton: "Windows Release (Proton)",
   build_recipe: "Source Build Recipe",
 };
 

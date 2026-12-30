@@ -338,6 +338,7 @@ export interface ArtworkFetchResult {
 export type PortInstallStrategy =
   | "github_release"
   | "github_release_flatpak"
+  | "windows_proton"
   | "build_recipe";
 
 export interface PortRequiredFile {
